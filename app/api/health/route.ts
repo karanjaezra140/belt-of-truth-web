@@ -2,30 +2,35 @@ import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
-// Confirms that the parts which differ between computers work on this server:
-// the watermark (sharp) and the drawing of PDF pages (canvas).
+// Confirms on the real server that the buyer's email can be stamped on a page.
+// stampPage() refuses to work unless real letters come out.
 async function check() {
   const { default: sharp } = await import("sharp");
-  const { watermarkPng } = await import("@/lib/ebook-render");
-  const { createCanvas } = await import("@napi-rs/canvas");
-  const page = createCanvas(400, 400).toBuffer("image/png");
-  const stamped = await watermarkPng(page, "health@example.com");
-  const { width } = await sharp(stamped).metadata();
-  if (width !== 400) throw new Error("Unexpected picture size");
+  const { stampPage } = await import("@/lib/watermark");
+  const page = await sharp({
+    create: { width: 1000, height: 1400, channels: 3, background: "#ffffff" },
+  })
+    .png()
+    .toBuffer();
+  return stampPage(page, "sample.reader@example.com");
 }
 
 // Runs once per server, so calling this address repeatedly costs nothing.
-let result: Promise<string | null> | null = null;
+let result: Promise<{ picture?: Buffer; problem?: string }> | null = null;
 
-export async function GET() {
+/** Add ?picture to see a blank page with a sample watermark. */
+export async function GET(request: Request) {
   result ??= check().then(
-    () => null,
+    (picture) => ({ picture }),
     (error) => {
       console.error("Health check failed:", error);
-      return String(error).slice(0, 600);
+      return { problem: String(error).slice(0, 600) };
     }
   );
-  const problem = await result;
+  const { picture, problem } = await result;
+  if (picture && new URL(request.url).searchParams.has("picture")) {
+    return new NextResponse(new Uint8Array(picture), { headers: { "Content-Type": "image/webp" } });
+  }
   const showDetails = process.env.VERCEL_ENV === "preview";
   return NextResponse.json(
     { ok: !problem, ...(problem && showDetails ? { problem } : {}) },

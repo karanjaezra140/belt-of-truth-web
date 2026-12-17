@@ -7,6 +7,7 @@ import { getEbookPageCache } from "@/lib/sanity/queries";
 import type { SanityBook } from "@/lib/sanity/types";
 import { shared } from "@/lib/shared";
 import { PRIVATE, requireStore } from "@/lib/store";
+import { stampPage } from "@/lib/watermark";
 
 // Serving one page: memory -> encrypted storage -> decrypt -> stamp -> send.
 // Both steps are cached in memory with hard size limits, so a popular book is
@@ -107,44 +108,6 @@ export async function getStampedPage(
     stampedPages.set(stampedKey, stamped);
     return stamped;
   });
-}
-
-// A server without fonts draws no text at all, and would send out pages with
-// no watermark. Checked once per process; pages are refused until it passes.
-let fontCheck: Promise<void> | undefined;
-
-function requireFonts(): Promise<void> {
-  fontCheck ??= (async () => {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><text x="4" y="30" font-family="sans-serif" font-size="28">Aa</text></svg>`;
-    const { channels } = await sharp(Buffer.from(svg)).stats();
-    if (!channels[3] || channels[3].max === 0) {
-      fontCheck = undefined;
-      throw new Error("No fonts installed: watermarks cannot be drawn. Install fonts-dejavu-core.");
-    }
-  })();
-  return fontCheck;
-}
-
-// The buyer's email is burned into the pixels. Any leaked photo or copy of a
-// page identifies whose copy it was.
-async function stampPage(image: Buffer, label: string): Promise<Buffer> {
-  await requireFonts();
-  const { width = 1200, height = 1600 } = await sharp(image).metadata();
-  const safe = label.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const size = Math.max(16, Math.round(width / 46));
-  const stepX = Math.round(label.length * size * 0.62) + size * 4;
-  const stepY = size * 9;
-  let marks = "";
-  for (let y = -height, row = 0; y < height * 2; y += stepY, row++) {
-    for (let x = -width - (row % 2) * (stepX / 2); x < width * 2; x += stepX) {
-      marks += `<text x="${Math.round(x)}" y="${y}">${safe}</text>`;
-    }
-  }
-  const overlay = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><g transform="rotate(-28 ${width / 2} ${height / 2})" font-family="sans-serif" font-size="${size}" fill="#0b3d91" fill-opacity="0.15">${marks}</g><text x="${width / 2}" y="${height - size}" text-anchor="middle" font-family="sans-serif" font-size="${Math.round(size * 0.8)}" fill="#0b3d91" fill-opacity="0.6">Licensed to ${safe}</text></svg>`;
-  return sharp(image)
-    .composite([{ input: Buffer.from(overlay) }])
-    .webp({ quality: 80, effort: 2 })
-    .toBuffer();
 }
 
 function demoPage(page: number): Promise<Buffer> {

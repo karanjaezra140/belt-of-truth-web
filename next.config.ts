@@ -15,10 +15,10 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   // A small self-contained server for Docker hosting. Vercel packs its own.
   output: process.env.VERCEL ? undefined : "standalone",
-  // The image library loads its Linux files by name at run time, so the build
-  // cannot see that they are needed.
+  // The image library's Linux files and the watermark font are opened by name at
+  // run time, so the build cannot see that they are needed.
   outputFileTracingIncludes: {
-    "/api/**": ["./node_modules/sharp/**/*", "./node_modules/@img/**/*"],
+    "/api/**": ["./node_modules/sharp/**/*", "./node_modules/@img/**/*", "./assets/fonts/*"],
   },
   poweredByHeader: false,
   turbopack: { root: path.join(__dirname) },

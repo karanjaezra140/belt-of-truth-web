@@ -3,7 +3,6 @@ import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 // Looks unused, but without it Vercel leaves this file out of the deployment
 // and pages of old-style PDFs cannot be drawn.
 import "pdfjs-dist/legacy/build/pdf.worker.mjs";
-import sharp from "sharp";
 
 // Rasterizes one page of a PDF to a plain PNG buffer. Called at most once
 // per (book, page) ever — the result is cached as a Sanity image asset by
@@ -45,27 +44,4 @@ export async function renderPdfPageToPng(
   ).promise;
 
   return canvas.toBuffer("image/png");
-}
-
-// Tiles a translucent, rotated buyer-identifying label across the page so
-// any leaked copy is traceable — this is the actual protection mechanism,
-// not the UI's right-click/print blocking (which is cosmetic friction only).
-export async function watermarkPng(plainPng: Buffer, label: string): Promise<Buffer> {
-  const tileWidth = 320;
-  const tileHeight = 160;
-  const escaped = label.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] ?? c));
-
-  const tileSvg = Buffer.from(`
-    <svg width="${tileWidth}" height="${tileHeight}" xmlns="http://www.w3.org/2000/svg">
-      <text x="12" y="${tileHeight / 2}" font-family="sans-serif" font-size="13"
-        fill="rgba(10,22,40,0.16)" transform="rotate(-28 ${tileWidth / 2} ${tileHeight / 2})">
-        ${escaped}
-      </text>
-    </svg>
-  `);
-
-  return sharp(plainPng)
-    .composite([{ input: tileSvg, tile: true, blend: "over" }])
-    .png()
-    .toBuffer();
 }
