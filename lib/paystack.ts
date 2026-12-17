@@ -1,84 +1,59 @@
-const PAYSTACK_BASE_URL = "https://api.paystack.co";
+// Paystack client. Docs: https://paystack.com/docs/payments/payment-channels/
 
-export const isPaystackConfigured = Boolean(process.env.PAYSTACK_SECRET_KEY);
+const BASE_URL = "https://api.paystack.co";
 
-type InitializeParams = {
-  email: string;
-  amountKes: number;
+type Reply<T> = { status: boolean; message: string; data?: T };
+
+export type Transaction = {
+  status: string; // success | failed | abandoned | ongoing | pending | reversed …
   reference: string;
-  callbackUrl: string;
-  metadata: Record<string, unknown>;
+  amount: number; // KES cents
+  currency: string;
+  paid_at: string | null;
+  gateway_response?: string;
+  /** M-Pesa's own receipt number, when known. */
+  receipt?: string;
 };
 
-type PaystackInitializeResponse = {
-  status: boolean;
-  message: string;
-  data?: { authorization_url: string; access_code: string; reference: string };
-};
-
-export async function initializePaystackTransaction({
-  email,
-  amountKes,
-  reference,
-  callbackUrl,
-  metadata,
-}: InitializeParams): Promise<PaystackInitializeResponse> {
-  const secretKey = process.env.PAYSTACK_SECRET_KEY;
-  if (!secretKey) {
-    throw new Error(
-      "Paystack is not configured. Set PAYSTACK_SECRET_KEY in your environment."
-    );
-  }
-
-  const res = await fetch(`${PAYSTACK_BASE_URL}/transaction/initialize`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${secretKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      email,
-      amount: Math.round(amountKes * 100), // Paystack expects the subunit (cents)
-      currency: "KES",
-      reference,
-      callback_url: callbackUrl,
-      metadata,
-    }),
+async function call<T>(path: string, body?: unknown): Promise<Reply<T>> {
+  const key = process.env.PAYSTACK_SECRET_KEY;
+  if (!key) throw new Error("PAYSTACK_SECRET_KEY is not configured");
+  const response = await fetch(`${BASE_URL}${path}`, {
+    method: body ? "POST" : "GET",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+    cache: "no-store",
+    signal: AbortSignal.timeout(25_000),
   });
-
-  return res.json();
+  return response.json();
 }
 
-export type PaystackVerifyResponse = {
-  status: boolean;
-  message: string;
-  data?: {
-    status: "success" | "failed" | "abandoned";
-    reference: string;
-    amount: number;
-    currency: string;
-    paid_at: string | null;
-    customer: { email: string };
-    metadata: Record<string, unknown>;
-  };
-};
+type Payment = { email: string; amountKes: number; reference: string };
 
-export async function verifyPaystackTransaction(
-  reference: string
-): Promise<PaystackVerifyResponse> {
-  const secretKey = process.env.PAYSTACK_SECRET_KEY;
-  if (!secretKey) {
-    throw new Error(
-      "Paystack is not configured. Set PAYSTACK_SECRET_KEY in your environment."
-    );
-  }
+const toCents = (kes: number) => String(Math.round(kes * 100));
 
-  const res = await fetch(
-    `${PAYSTACK_BASE_URL}/transaction/verify/${encodeURIComponent(reference)}`,
-    {
-      headers: { Authorization: `Bearer ${secretKey}` },
-    }
-  );
+/** Sends the M-Pesa PIN prompt (STK push) straight to the customer's phone. */
+export function chargeMpesa(payment: Payment & { phone: string }) {
+  return call<{ status: string; display_text?: string }>("/charge", {
+    email: payment.email,
+    amount: toCents(payment.amountKes),
+    currency: "KES",
+    reference: payment.reference,
+    mobile_money: { phone: payment.phone, provider: "mpesa" },
+  });
+}
 
-  return res.json();
+/** Starts a Paystack-hosted page for card payments. */
+export function startHostedPayment(payment: Payment & { callbackUrl: string }) {
+  return call<{ authorization_url: string }>("/transaction/initialize", {
+    email: payment.email,
+    amount: toCents(payment.amountKes),
+    currency: "KES",
+    reference: payment.reference,
+    callback_url: payment.callbackUrl,
+  });
+}
+
+export function verifyTransaction(reference: string) {
+  return call<Transaction>(`/transaction/verify/${encodeURIComponent(reference)}`);
 }

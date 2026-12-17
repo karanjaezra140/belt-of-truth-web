@@ -1,61 +1,59 @@
 import type { Metadata } from "next";
-import { PageHero } from "@/components/ui/PageHero";
-import { SectionHeading } from "@/components/ui/SectionHeading";
-import { MediaSlot } from "@/components/ui/MediaSlot";
-import { AnimatedSection } from "@/components/ui/AnimatedSection";
 import { CTASection } from "@/components/ui/CTASection";
-import { NOTCH } from "@/lib/utils";
-import { getPrograms } from "@/lib/sanity/queries";
-import { urlFor } from "@/lib/sanity/image";
+import { PageHero } from "@/components/ui/PageHero";
+import { Photo } from "@/components/ui/Photo";
+import { SectionHeading } from "@/components/ui/SectionHeading";
+import { imageUrl } from "@/lib/sanity/image";
+import { getPrograms, getSiteSettings } from "@/lib/sanity/queries";
 
 export const metadata: Metadata = {
   title: "Programs",
   description:
-    "School and campus missions, church youth mentorship, community outreach, habit transformation, and one-on-one mentorship programs from Belt of Truth Mentorship.",
+    "School and campus missions, church youth mentorship, community outreach, habit transformation, and one-on-one mentorship.",
 };
 
-// Safety net for edits made directly in Sanity Studio — without this, a
-// static page only picks up Sanity changes on the next deploy.
 export const revalidate = 60;
 
 export default async function ProgramsPage() {
-  const programs = await getPrograms();
+  const [programs, settings] = await Promise.all([getPrograms(), getSiteSettings()]);
 
   return (
     <>
       <PageHero
-        title="Programs | What We Do"
-        description="Walking with young people toward purpose, discipline, and Christ-centered living through practical mentorship."
+        title="Our programs"
+        description="Walking with young people toward purpose, discipline and Christ-centred living."
+        photo={imageUrl(settings.heroImages[2], 1920, 900) ?? "/images/school_visit.jpeg"}
       />
-
-      <AnimatedSection className="mx-auto max-w-6xl px-5 py-16">
-        <SectionHeading eyebrow="how we help." title="What Makes Us Different" />
-        <div className="mt-8 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-          {programs.map((program) => {
-            const photoUrl = program.image
-              ? urlFor(program.image)?.width(600).height(450).fit("crop").url()
-              : undefined;
-            return (
-              <div key={program._id} className={`relative aspect-[4/3] overflow-hidden ${NOTCH}`}>
-                <MediaSlot
-                  src={photoUrl}
-                  alt={program.title}
-                  label={program.title}
-                  caption={`${program.emoji ? `${program.emoji} ` : ""}${program.title}`}
-                  captionDescription={program.description}
-                  className="absolute inset-0"
-                  rounded=""
+      <section className="px-5 py-20">
+        <SectionHeading title="Find your place" />
+        <div className="mx-auto mt-12 grid max-w-7xl gap-7 md:grid-cols-2 lg:grid-cols-3">
+          {programs.map((program, i) => (
+            <div
+              key={program._id}
+              data-reveal
+              style={{ "--delay": `${(i % 3) * 100}ms` } as React.CSSProperties}
+            >
+              <article className="glow-card notch group flex h-full flex-col bg-white">
+                <Photo
+                  src={imageUrl(program.image, 800, 560)}
+                  alt=""
+                  emoji={program.emoji}
+                  sizes="(min-width: 1024px) 33vw, (min-width: 768px) 50vw, 100vw"
+                  className="notch aspect-[10/7]"
                 />
-              </div>
-            );
-          })}
+                <div className="p-8">
+                  <h3 className="font-display text-2xl font-bold text-navy-950">{program.title}</h3>
+                  <p className="mt-3 leading-relaxed text-gray-700">{program.description}</p>
+                </div>
+              </article>
+            </div>
+          ))}
         </div>
-      </AnimatedSection>
-
+      </section>
       <CTASection
-        title="Ready to Get Involved?"
-        description="Take the next step toward transformation and purpose."
-        buttonLabel="Join a Program"
+        title="Ready to get involved?"
+        description="Tell us who you are and we will connect you to the right program."
+        buttonLabel="Join a program"
         buttonHref="/contact"
       />
     </>

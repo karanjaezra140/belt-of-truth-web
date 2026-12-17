@@ -21,8 +21,18 @@ export const siteSettings = defineType({
         {
           type: "object",
           fields: [
-            { name: "number", type: "string", title: "Number (e.g. 2,000+)" },
-            { name: "label", type: "string", title: "Label" },
+            defineField({
+              name: "number",
+              type: "string",
+              title: "Number (e.g. 2,000+)",
+              validation: (rule) => rule.required(),
+            }),
+            defineField({
+              name: "label",
+              type: "string",
+              title: "Label",
+              validation: (rule) => rule.required(),
+            }),
           ],
         },
       ],
@@ -54,7 +64,16 @@ export const siteSettings = defineType({
       name: "whatsappNumber",
       title: "WhatsApp number",
       type: "string",
-      description: "International format, e.g. 254712345678",
+      description: "Leave empty to use +254 142 699579. To change it, use the format 254712345678.",
+    }),
+    defineField({
+      name: "deliveryFeeKes",
+      title: "Shop: delivery fee (KES)",
+      type: "number",
+      description:
+        "Added once to every order with physical products. Leave at 0 to agree delivery with the customer by phone.",
+      initialValue: 0,
+      validation: (rule) => rule.min(0).integer(),
     }),
     defineField({
       name: "missionVisionPhoto",

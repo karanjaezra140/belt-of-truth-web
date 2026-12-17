@@ -1,141 +1,224 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { useDeferredValue, useMemo, useState } from "react";
+import { api, errorText } from "@/lib/utils";
 
-type Column<T> = {
-  key: keyof T;
-  label: string;
-  format?: (value: T[keyof T], row: T) => ReactNode;
+export type Column = { key: string; label: string; money?: boolean; date?: boolean; wide?: boolean };
+export type Row = { id: string; status?: string; delivery?: string } & Record<
+  string,
+  string | number | undefined
+>;
+
+type Props = {
+  columns: Column[];
+  rows: Row[];
+  empty: string;
+  filename: string;
+  /** Which row buttons to show. */
+  kind?: "orders" | "readers";
 };
 
-type DataTableProps<T extends Record<string, unknown>> = {
-  columns: Column<T>[];
-  rows: T[];
-  emptyMessage?: string;
-  exportFilename?: string;
+type Action = { action: string; label: string; confirm?: string };
+
+function actionsFor(kind: Props["kind"], row: Row): Action[] {
+  if (kind === "readers") {
+    return row.status === "Active"
+      ? [{ action: "revoke", label: "Block", confirm: `Stop ${row.email} from reading this book?` }]
+      : [{ action: "restore", label: "Unblock" }];
+  }
+  if (kind !== "orders") return [];
+  if (row.status !== "Paid") return [{ action: "check", label: "Check payment" }];
+  return [
+    ...(row.delivery === "To deliver" ? [{ action: "delivered", label: "Mark delivered" }] : []),
+    ...(row.delivery === "Delivered" ? [{ action: "undelivered", label: "Undo delivered" }] : []),
+    { action: "email", label: "Resend email" },
+  ];
+}
+
+const PAGE = 25;
+
+// Spreadsheets run cells starting with these characters as formulas. Visitors
+// can type anything into a form, so such cells are exported as plain text.
+const csvCell = (value: unknown) => {
+  const text = String(value ?? "");
+  const safe = typeof value === "string" && /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return `"${safe.replace(/"/g, '""')}"`;
 };
 
-// Self-contained search + sort + CSV export table — the "Supabase-style"
-// view for the /admin dashboard. No table library needed for a dataset this
-// small (a nonprofit's donations/submissions/access grants, not millions of
-// rows), so this stays simple on purpose.
-export function DataTable<T extends Record<string, unknown>>({
-  columns,
-  rows,
-  emptyMessage = "Nothing here yet.",
-  exportFilename = "export.csv",
-}: DataTableProps<T>) {
+const dateText = (value: unknown) =>
+  value
+    ? new Date(String(value)).toLocaleString("en-KE", {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone: "Africa/Nairobi",
+      })
+    : "";
+
+export function DataTable({ columns, rows, empty, filename, kind }: Props) {
+  const router = useRouter();
   const [query, setQuery] = useState("");
-  const [sortKey, setSortKey] = useState<keyof T | null>(null);
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const [sort, setSort] = useState<{ key: string; up: boolean } | null>(null);
+  const [limit, setLimit] = useState(PAGE);
+  const [busy, setBusy] = useState("");
+  const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
+  const search = useDeferredValue(query.trim().toLowerCase());
 
-  const filtered = useMemo(() => {
-    if (!query.trim()) return rows;
-    const q = query.toLowerCase();
-    return rows.filter((row) =>
-      columns.some((col) => String(row[col.key] ?? "").toLowerCase().includes(q))
-    );
-  }, [rows, query, columns]);
+  const show = (column: Column, row: Row) => {
+    const value = row[column.key];
+    if (column.date) return dateText(value);
+    if (column.money && typeof value === "number") return `KSh ${value.toLocaleString("en-KE")}`;
+    return String(value ?? "");
+  };
 
-  const sorted = useMemo(() => {
-    if (!sortKey) return filtered;
-    const copy = [...filtered];
-    copy.sort((a, b) => {
-      const av = a[sortKey];
-      const bv = b[sortKey];
-      if (av == null) return 1;
-      if (bv == null) return -1;
-      if (av < bv) return sortDir === "asc" ? -1 : 1;
-      if (av > bv) return sortDir === "asc" ? 1 : -1;
-      return 0;
-    });
-    return copy;
-  }, [filtered, sortKey, sortDir]);
+  // One searchable string per row, built once instead of on every keystroke.
+  const indexed = useMemo(
+    () => rows.map((row) => ({ row, text: Object.values(row).join(" ").toLowerCase() })),
+    [rows]
+  );
+  const visible = useMemo(() => {
+    const found = search ? indexed.filter((entry) => entry.text.includes(search)) : indexed;
+    const result = found.map((entry) => entry.row);
+    if (sort) {
+      const direction = sort.up ? 1 : -1;
+      result.sort((a, b) => {
+        const x = a[sort.key] ?? "";
+        const y = b[sort.key] ?? "";
+        return direction * (x < y ? -1 : x > y ? 1 : 0);
+      });
+    }
+    return result;
+  }, [indexed, search, sort]);
 
-  function toggleSort(key: keyof T) {
-    if (sortKey === key) {
-      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    } else {
-      setSortKey(key);
-      setSortDir("asc");
+  function exportCsv() {
+    const lines = [columns.map((c) => csvCell(c.label)).join(",")];
+    for (const row of visible) lines.push(columns.map((c) => csvCell(row[c.key])).join(","));
+    // The leading mark makes Excel read names with accents correctly.
+    const url = URL.createObjectURL(new Blob(["﻿", lines.join("\r\n")], { type: "text/csv" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function act(row: Row, action: Action) {
+    if (action.confirm && !confirm(action.confirm)) return;
+    setBusy(`${row.id}${action.action}`);
+    setMessage(null);
+    try {
+      const reply = await api<{ message?: string }>("/api/admin/records", {
+        json: { action: action.action, id: row.id },
+      });
+      setMessage({ text: reply.message ?? "Saved.", bad: false });
+      router.refresh();
+    } catch (reason) {
+      setMessage({ text: errorText(reason), bad: true });
+    } finally {
+      setBusy("");
     }
   }
 
-  function exportCsv() {
-    const header = columns.map((c) => c.label).join(",");
-    const lines = sorted.map((row) =>
-      columns.map((c) => `"${String(row[c.key] ?? "").replace(/"/g, '""')}"`).join(",")
-    );
-    const csv = [header, ...lines].join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = exportFilename;
-    a.click();
-    URL.revokeObjectURL(url);
+  if (rows.length === 0) {
+    return <p className="rounded-xl border border-dashed border-gray-300 p-8 text-center text-gray-600">{empty}</p>;
   }
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-3">
         <input
-          type="text"
-          placeholder="Search…"
+          type="search"
+          aria-label="Search"
+          placeholder="Search"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-navy-800 focus:outline-none"
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setLimit(PAGE);
+          }}
+          className="min-w-56 flex-1 rounded-lg border border-gray-300 bg-white px-4 py-2 focus:border-navy-800 focus:outline-none sm:flex-none"
         />
-        <button
-          type="button"
-          onClick={exportCsv}
-          disabled={sorted.length === 0}
-          className="rounded-full border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:border-navy-800 disabled:cursor-not-allowed disabled:opacity-40"
-        >
+        <button type="button" onClick={exportCsv} className="rounded-lg border border-gray-300 bg-white px-4 py-2 font-semibold text-navy-800 hover:border-navy-800">
           Export CSV
         </button>
+        {message && (
+          <p role="status" className={message.bad ? "font-semibold text-red-700" : "font-semibold text-green-800"}>
+            {message.text}
+          </p>
+        )}
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-gray-200">
-        <table className="w-full min-w-[600px] text-left text-sm">
-          <thead className="bg-gray-50">
+      <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
+        <table className="w-full text-left text-[15px]">
+          <thead className="bg-gray-100">
             <tr>
-              {columns.map((col) => (
+              {columns.map((column) => (
                 <th
-                  key={String(col.key)}
-                  onClick={() => toggleSort(col.key)}
-                  className="cursor-pointer select-none whitespace-nowrap px-4 py-2.5 font-semibold text-navy-800"
+                  key={column.key}
+                  aria-sort={sort?.key === column.key ? (sort.up ? "ascending" : "descending") : "none"}
+                  className="whitespace-nowrap px-4 py-2"
                 >
-                  {col.label}
-                  {sortKey === col.key ? (sortDir === "asc" ? " ▲" : " ▼") : ""}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSort((s) => ({ key: column.key, up: s?.key === column.key ? !s.up : true }))
+                    }
+                    className="font-bold text-navy-950 hover:underline"
+                  >
+                    {column.label}
+                    {sort?.key === column.key && (sort.up ? " ↑" : " ↓")}
+                  </button>
                 </th>
               ))}
+              {kind && <th className="px-4 py-2 font-bold text-navy-950">Actions</th>}
             </tr>
           </thead>
           <tbody>
-            {sorted.length === 0 ? (
-              <tr>
-                <td colSpan={columns.length} className="px-4 py-6 text-center text-gray-500">
-                  {emptyMessage}
-                </td>
+            {visible.slice(0, limit).map((row) => (
+              <tr key={row.id} className="border-t border-gray-100 align-top hover:bg-navy-800/[0.03]">
+                {columns.map((column) => (
+                  <td
+                    key={column.key}
+                    className={
+                      column.wide
+                        ? "min-w-72 whitespace-pre-line break-words px-4 py-3 text-gray-800"
+                        : `whitespace-nowrap px-4 py-3 text-gray-800 ${column.money ? "tabular-nums" : ""}`
+                    }
+                  >
+                    {show(column, row)}
+                  </td>
+                ))}
+                {kind && (
+                  <td className="px-4 py-2">
+                    <div className="flex gap-2">
+                      {actionsFor(kind, row).map((action) => (
+                        <button
+                          key={action.action}
+                          type="button"
+                          disabled={busy !== ""}
+                          onClick={() => void act(row, action)}
+                          className="whitespace-nowrap rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-semibold text-navy-800 hover:border-navy-800 hover:bg-navy-800 hover:text-white disabled:opacity-50"
+                        >
+                          {busy === `${row.id}${action.action}` ? "Please wait" : action.label}
+                        </button>
+                      ))}
+                    </div>
+                  </td>
+                )}
               </tr>
-            ) : (
-              sorted.map((row, i) => (
-                <tr key={i} className="border-t border-gray-100 hover:bg-gray-50">
-                  {columns.map((col) => (
-                    <td key={String(col.key)} className="whitespace-nowrap px-4 py-2.5 text-gray-700">
-                      {col.format ? col.format(row[col.key], row) : String(row[col.key] ?? "—")}
-                    </td>
-                  ))}
-                </tr>
-              ))
-            )}
+            ))}
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-xs text-gray-400">
-        {sorted.length} of {rows.length} rows
-      </p>
+      <div className="mt-2 flex items-center justify-between text-sm text-gray-600">
+        <span>
+          Showing {Math.min(limit, visible.length)} of {visible.length}
+        </span>
+        {visible.length > limit && (
+          <button type="button" onClick={() => setLimit(limit + PAGE * 2)} className="font-bold text-navy-800 underline">
+            Show more
+          </button>
+        )}
+      </div>
     </div>
   );
 }

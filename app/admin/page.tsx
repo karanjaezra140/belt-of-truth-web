@@ -1,261 +1,307 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { AddItemForm } from "@/components/admin/AddItemForm";
+import { BookUploader } from "@/components/admin/BookUploader";
+import { DataTable, type Row } from "@/components/admin/DataTable";
+import { LogoutButton } from "@/components/admin/LogoutButton";
+import { PhotoUploader } from "@/components/admin/PhotoUploader";
+import { StockList } from "@/components/admin/StockList";
 import { ADMIN_COOKIE_NAME, verifyAdminSession } from "@/lib/admin-session";
-import { isEbookAccessLive } from "@/lib/ebook-session";
+import { isBookEncryptionReady, isCheckoutReady, isDemo, isMpesaTestMode } from "@/lib/config";
+import { isEmailReady } from "@/lib/email";
+import type { Order } from "@/lib/orders";
+import type { AccessRecord } from "@/lib/reader";
 import {
-  getContactSubmissions,
-  getDonations,
-  getAllEbookAccess,
-  getPrograms,
+  getBooks,
   getFocusAreas,
   getFreeResources,
-  getBooks,
+  getPrograms,
+  getProducts,
+  isReadable,
 } from "@/lib/sanity/queries";
-import { sanityWriteClient } from "@/lib/sanity/client";
-import { DataTable } from "@/components/admin/DataTable";
-import { LogoutButton } from "@/components/admin/LogoutButton";
-import { AddBookForm } from "@/components/admin/AddBookForm";
-import { SiteMediaForm } from "@/components/admin/SiteMediaForm";
-import { DocumentPhotoUploader } from "@/components/admin/DocumentPhotoUploader";
+import type { ContactSubmission, LegacyDonation } from "@/lib/sanity/types";
+import { PRODUCT_CATEGORIES } from "@/lib/site-config";
+import { store } from "@/lib/store";
+import { formatKes } from "@/lib/utils";
 
-export const metadata: Metadata = {
-  title: "Admin Dashboard",
-  robots: { index: false },
-};
+export const metadata: Metadata = { title: "Dashboard", robots: { index: false } };
+
+const LIMIT = 1000;
+const STATUS = { pending: "Waiting", paid: "Paid", failed: "Failed", review: "Needs review" };
+
+const isReal = (doc: { _id: string }) => !doc._id.startsWith("fallback-");
+
+function Panel({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
+  return (
+    <section id={id} className="mt-12 scroll-mt-20">
+      <h2 className="mb-4 font-display text-2xl font-bold text-navy-950">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+const card = "rounded-xl border border-gray-200 bg-white p-6";
 
 export default async function AdminPage() {
-  const cookieStore = await cookies();
-  const isValid = verifyAdminSession(cookieStore.get(ADMIN_COOKIE_NAME)?.value);
-  if (!isValid) redirect("/admin/login");
+  if (!verifyAdminSession((await cookies()).get(ADMIN_COOKIE_NAME)?.value)) redirect("/admin/login");
 
-  const [submissions, donations, ebookAccess, programs, focusAreas, freeResources, books] =
+  const [orders, donations, access, inquiries, books, products, programs, areas, resources] =
     await Promise.all([
-      getContactSubmissions(),
-      getDonations(),
-      getAllEbookAccess(),
+      store?.list<Order>("order", LIMIT) ?? [],
+      store?.list<LegacyDonation>("donation", LIMIT) ?? [],
+      store?.list<AccessRecord>("ebookAccess", LIMIT) ?? [],
+      store?.list<ContactSubmission>("contactSubmission", LIMIT) ?? [],
+      getBooks(),
+      getProducts(),
       getPrograms(),
       getFocusAreas(),
       getFreeResources(),
-      getBooks(),
     ]);
-  const realPrograms = programs.filter((p) => !p._id.startsWith("fallback-"));
-  const realFocusAreas = focusAreas.filter((f) => !f._id.startsWith("fallback-"));
-  const realFreeResources = freeResources.filter((r) => !r._id.startsWith("fallback-"));
 
-  const totalRaisedKes = donations.reduce((sum, d) => sum + (d.amountKes ?? 0), 0);
-  const activeAccessCount = ebookAccess.filter((a) => isEbookAccessLive(a)).length;
+  const paid = orders.filter((order) => order.status === "paid");
+  const toDeliver = paid.filter((order) => order.fulfilment === "new").length;
+  const review = orders.filter((order) => order.status === "review").length;
+  const readers = new Set(access.filter((a) => !a.revoked).map((a) => a.buyerEmail.toLowerCase()));
+  // The first version could save the same payment twice; count each reference once.
+  const oldPayments = new Map(donations.map((d) => [d.reference || d._id, d.amountKes ?? 0]));
+  const total =
+    paid.reduce((sum, order) => sum + order.totalKes, 0) +
+    [...oldPayments.values()].reduce((sum, amount) => sum + amount, 0);
 
-  const submissionRows = submissions.map((s) => ({
-    name: s.name,
-    email: s.email,
-    phone: s.phone || "—",
-    interest: s.interest || "—",
-    message: s.message.length > 80 ? `${s.message.slice(0, 80)}…` : s.message,
-    submittedAt: new Date(s.submittedAt).toLocaleString(),
+  const orderRows: Row[] = orders.map((order) => ({
+    id: order.reference,
+    date: order.paidAt ?? order.createdAt,
+    name: order.name,
+    contact: [order.email, order.phone].filter(Boolean).join("\n"),
+    items:
+      order.kind === "donation"
+        ? "Donation"
+        : order.lines
+            .map((l) => [`${l.quantity} × ${l.title}`, l.size, l.colour].filter(Boolean).join(", "))
+            .join("\n"),
+    total: order.totalKes,
+    status: STATUS[order.status],
+    delivery: order.fulfilment === "new" ? "To deliver" : order.fulfilment === "delivered" ? "Delivered" : "",
+    address: order.delivery
+      ? [order.delivery.address, order.delivery.town, order.delivery.notes].filter(Boolean).join(", ")
+      : "",
+    note: order.failureReason ?? "",
+    reference: [order.reference, order.receipt].filter(Boolean).join("\n"),
   }));
 
-  const donationRows = donations.map((d) => ({
-    donorName: d.donorName || "Anonymous",
-    donorEmail: d.donorEmail || "—",
-    amountKes: d.amountKes ? `KSh ${d.amountKes.toLocaleString()}` : "—",
-    kind: d.kind === "book_purchase" ? "Book Purchase" : "Donation",
-    bookTitle: d.bookTitle || "—",
-    reference: d.reference || "—",
-    paidAt: d.paidAt ? new Date(d.paidAt).toLocaleString() : "—",
-  }));
-
-  const ebookAccessRows = ebookAccess.map((a) => ({
-    buyerEmail: a.buyerEmail,
-    book: a.book.title || a.book.slug || "—",
-    status: a.revoked ? "Revoked" : isEbookAccessLive(a) ? "Active" : "Expired",
-    reference: a.reference || "—",
-    createdAt: a.createdAt ? new Date(a.createdAt).toLocaleDateString() : "—",
-    expiresAt: new Date(a.expiresAt).toLocaleDateString(),
-  }));
+  const setup = [
+    !store && "SANITY_API_TOKEN is missing, so orders and messages cannot be saved or shown.",
+    !isCheckoutReady && "Checkout is off until M-Pesa (or Paystack), Sanity and the reader secret are all set.",
+    isMpesaTestMode && "M-Pesa is in Safaricom's test mode, so buyers get books without you receiving money.",
+    !isEmailReady && "RESEND_API_KEY is missing, so buyers will not receive emails.",
+    !isBookEncryptionReady && "BOOK_ENCRYPTION_KEY is missing, so book PDFs cannot be uploaded.",
+    isDemo && "Demo mode is on. Payments and emails are simulated.",
+  ].filter((note): note is string => Boolean(note));
 
   return (
-    <section className="mx-auto max-w-6xl px-5 py-12">
-      <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-navy-800">Admin Dashboard</h1>
-          <p className="text-sm text-gray-500">Belt of Truth Mentorship</p>
+    <div className="mx-auto w-full max-w-7xl px-5 py-10">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="font-display text-3xl font-bold text-navy-950">Dashboard</h1>
+        <div className="flex items-center gap-4">
+          <a href="/studio" target="_blank" className="font-semibold text-navy-800 underline">
+            Edit website text
+          </a>
+          <LogoutButton />
         </div>
-        <LogoutButton />
-      </div>
+      </header>
 
-      {!sanityWriteClient && (
-        <div className="mb-8 rounded-xl border border-gold-500/40 bg-gold-500/10 p-4 text-sm text-navy-800">
-          ⚠️ No data yet — this dashboard needs <code>SANITY_API_TOKEN</code> set in your
-          environment variables before it can show submissions, donations, or ebook access.
-        </div>
+      <nav aria-label="Dashboard" className="sticky top-0 z-20 -mx-5 mt-5 flex gap-6 overflow-x-auto border-y border-gray-200 bg-[var(--background)] px-5 py-3 font-semibold text-navy-800">
+        {["orders", "books", "products", "messages", "readers", "photos"].map((id) => (
+          <a key={id} href={`#${id}`} className="capitalize hover:underline">
+            {id}
+          </a>
+        ))}
+      </nav>
+
+      {setup.length > 0 && (
+        <ul className="mt-6 space-y-1 rounded-xl border border-gold-500 bg-gold-500/15 p-5 text-navy-950">
+          {setup.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
       )}
 
-      <div className="mb-10 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-xl bg-white p-5 shadow-[0_3px_12px_rgba(0,0,0,0.07)]">
-          <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-            Total Raised
-          </p>
-          <p className="font-display mt-1 text-2xl font-bold text-navy-800">
-            KSh {totalRaisedKes.toLocaleString()}
-          </p>
-        </div>
-        <div className="rounded-xl bg-white p-5 shadow-[0_3px_12px_rgba(0,0,0,0.07)]">
-          <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-            Join / Volunteer Inquiries
-          </p>
-          <p className="font-display mt-1 text-2xl font-bold text-navy-800">
-            {submissions.length}
-          </p>
-        </div>
-        <div className="rounded-xl bg-white p-5 shadow-[0_3px_12px_rgba(0,0,0,0.07)]">
-          <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-            Active Ebook Readers
-          </p>
-          <p className="font-display mt-1 text-2xl font-bold text-navy-800">
-            {activeAccessCount}
-          </p>
-        </div>
-      </div>
+      <dl className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {[
+          ["Received", formatKes(total)],
+          ["Orders to deliver", toDeliver],
+          ["Payments to review", review],
+          ["People with books", readers.size],
+        ].map(([label, value]) => (
+          <div key={label} className={card}>
+            <dt className="text-gray-700">{label}</dt>
+            <dd className="mt-1 font-display text-3xl font-bold text-navy-800">{value}</dd>
+          </div>
+        ))}
+      </dl>
 
-      <div className="space-y-12">
-        {sanityWriteClient && (
-          <>
-            <div>
-              <h2 className="mb-3 text-lg font-semibold text-navy-800">Add a New Book</h2>
-              <div className="rounded-xl bg-white p-5 shadow-[0_3px_12px_rgba(0,0,0,0.07)]">
-                <AddBookForm />
-              </div>
-              {books.length > 0 && (
-                <div className="mt-4 flex flex-wrap gap-2">
-                  {books.map((book) => (
-                    <Link
-                      key={book._id}
-                      href={`/read/${book.slug}`}
-                      target="_blank"
-                      className="rounded-full border border-gray-300 px-3 py-1 text-xs font-medium text-gray-600 transition-colors hover:border-navy-800"
-                    >
-                      Preview &ldquo;{book.title}&rdquo; →
-                    </Link>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <h2 className="mb-3 text-lg font-semibold text-navy-800">Site Photos</h2>
-              <div className="rounded-xl bg-white p-5 shadow-[0_3px_12px_rgba(0,0,0,0.07)]">
-                <SiteMediaForm />
-              </div>
-            </div>
-
-            {realFocusAreas.length > 0 && (
-              <div>
-                <h2 className="mb-3 text-lg font-semibold text-navy-800">Focus Area Photos</h2>
-                <div className="space-y-4 rounded-xl bg-white p-5 shadow-[0_3px_12px_rgba(0,0,0,0.07)]">
-                  {realFocusAreas.map((area) => (
-                    <DocumentPhotoUploader
-                      key={area._id}
-                      documentId={area._id}
-                      title={area.title}
-                      kind="focus-areas"
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {realPrograms.length > 0 && (
-              <div>
-                <h2 className="mb-3 text-lg font-semibold text-navy-800">Program Photos</h2>
-                <div className="space-y-4 rounded-xl bg-white p-5 shadow-[0_3px_12px_rgba(0,0,0,0.07)]">
-                  {realPrograms.map((program) => (
-                    <DocumentPhotoUploader
-                      key={program._id}
-                      documentId={program._id}
-                      title={program.title}
-                      kind="programs"
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {realFreeResources.length > 0 && (
-              <div>
-                <h2 className="mb-3 text-lg font-semibold text-navy-800">Free Resource Photos</h2>
-                <div className="space-y-4 rounded-xl bg-white p-5 shadow-[0_3px_12px_rgba(0,0,0,0.07)]">
-                  {realFreeResources.map((resource) => (
-                    <DocumentPhotoUploader
-                      key={resource._id}
-                      documentId={resource._id}
-                      title={resource.title}
-                      kind="free-resources"
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-          </>
+      <Panel id="orders" title="Orders and donations">
+        <DataTable
+          kind="orders"
+          rows={orderRows}
+          filename="orders.csv"
+          empty="No orders yet."
+          columns={[
+            { key: "date", label: "Date", date: true },
+            { key: "name", label: "Name" },
+            { key: "items", label: "Items", wide: true },
+            { key: "total", label: "Total", money: true },
+            { key: "status", label: "Payment" },
+            { key: "delivery", label: "Delivery" },
+            { key: "address", label: "Address", wide: true },
+            { key: "contact", label: "Contact", wide: true },
+            { key: "reference", label: "Reference" },
+            { key: "note", label: "Note" },
+          ]}
+        />
+        {donations.length > 0 && (
+          <details className="mt-6">
+            <summary className="mb-3 font-semibold text-navy-800">
+              Payments from the old website ({donations.length})
+            </summary>
+            <DataTable
+              rows={donations.map((d) => ({
+                id: d._id,
+                date: d.paidAt,
+                name: d.donorName || "Anonymous",
+                email: d.donorEmail,
+                amount: d.amountKes,
+                type: d.kind === "book_purchase" ? `Book: ${d.bookTitle ?? ""}` : "Donation",
+                reference: d.reference,
+              }))}
+              filename="old-payments.csv"
+              empty=""
+              columns={[
+                { key: "date", label: "Date", date: true },
+                { key: "name", label: "Name" },
+                { key: "email", label: "Email" },
+                { key: "amount", label: "Amount", money: true },
+                { key: "type", label: "Type" },
+                { key: "reference", label: "Reference" },
+              ]}
+            />
+          </details>
         )}
+      </Panel>
 
-        <div>
-          <h2 className="mb-3 text-lg font-semibold text-navy-800">Join / Volunteer Inquiries</h2>
-          <DataTable
-            rows={submissionRows}
-            exportFilename="inquiries.csv"
-            emptyMessage="No inquiries yet."
-            columns={[
-              { key: "name", label: "Name" },
-              { key: "email", label: "Email" },
-              { key: "phone", label: "Phone" },
-              { key: "interest", label: "Interested In" },
-              { key: "message", label: "Message" },
-              { key: "submittedAt", label: "Submitted" },
-            ]}
-          />
-        </div>
+      {store && (
+        <>
+          <Panel id="books" title="Books">
+            <div className={card}>
+              {books.map((book) => (
+                <BookUploader
+                  key={book._id}
+                  book={{
+                    id: book._id,
+                    title: book.title,
+                    slug: book.slug,
+                    pages: book.ebookPageCount ?? 0,
+                    state: book.protectedAt ? "ready" : isReadable(book) ? "old" : "empty",
+                  }}
+                />
+              ))}
+              {books.length === 0 && <p className="text-gray-700">No books yet. Add the first one below.</p>}
+            </div>
+            <details className={`mt-4 ${card}`} open={books.length === 0}>
+              <summary className="font-bold text-navy-800">Add a book</summary>
+              <div className="mt-5">
+                <AddItemForm kind="book" />
+              </div>
+            </details>
+          </Panel>
 
-        <div>
-          <h2 className="mb-3 text-lg font-semibold text-navy-800">Donations & Purchases</h2>
-          <DataTable
-            rows={donationRows}
-            exportFilename="donations.csv"
-            emptyMessage="No donations or purchases yet."
-            columns={[
-              { key: "donorName", label: "Name" },
-              { key: "donorEmail", label: "Email" },
-              { key: "amountKes", label: "Amount" },
-              { key: "kind", label: "Type" },
-              { key: "bookTitle", label: "Book" },
-              { key: "reference", label: "Reference" },
-              { key: "paidAt", label: "Paid" },
-            ]}
-          />
-        </div>
+          <Panel id="products" title="Shop products">
+            {products.length > 0 && (
+              <div className={card}>
+                <StockList
+                  items={products.map(({ _id, title, priceKes, inStock }) => ({
+                    id: _id,
+                    title,
+                    priceKes,
+                    inStock,
+                  }))}
+                />
+              </div>
+            )}
+            <details className={`mt-4 ${card}`} open={products.length === 0}>
+              <summary className="font-bold text-navy-800">Add a product</summary>
+              <div className="mt-5">
+                <AddItemForm kind="product" categories={PRODUCT_CATEGORIES} />
+              </div>
+            </details>
+          </Panel>
+        </>
+      )}
 
-        <div>
-          <h2 className="mb-3 text-lg font-semibold text-navy-800">Ebook Reader Access</h2>
-          <DataTable
-            rows={ebookAccessRows}
-            exportFilename="ebook-access.csv"
-            emptyMessage="No ebook access grants yet."
-            columns={[
-              { key: "buyerEmail", label: "Buyer" },
-              { key: "book", label: "Book" },
-              { key: "status", label: "Status" },
-              { key: "reference", label: "Reference" },
-              { key: "createdAt", label: "Granted" },
-              { key: "expiresAt", label: "Expires" },
-            ]}
-          />
-          <p className="mt-2 text-xs text-gray-400">
-            To revoke a buyer&apos;s access, open Sanity Studio → People &amp; Payments → Ebook
-            Reader Access → set &ldquo;Revoked&rdquo; to true.
-          </p>
-        </div>
-      </div>
-    </section>
+      <Panel id="messages" title="Messages">
+        <DataTable
+          rows={inquiries.map((m) => ({
+            id: m._id,
+            date: m.submittedAt,
+            name: m.name,
+            contact: [m.email, m.phone].filter(Boolean).join("\n"),
+            interest: m.interest,
+            message: m.message,
+          }))}
+          filename="messages.csv"
+          empty="No messages yet."
+          columns={[
+            { key: "date", label: "Date", date: true },
+            { key: "name", label: "Name" },
+            { key: "message", label: "Message", wide: true },
+            { key: "interest", label: "Interested in" },
+            { key: "contact", label: "Contact", wide: true },
+          ]}
+        />
+      </Panel>
+
+      <Panel id="readers" title="Book readers">
+        <DataTable
+          kind="readers"
+          rows={access.map((a) => ({
+            id: a._id,
+            email: a.buyerEmail,
+            book: a.bookTitle ?? books.find((b) => b._id === a.book?._ref)?.title ?? "",
+            status: a.revoked ? "Blocked" : "Active",
+            reference: a.reference,
+            date: a.createdAt,
+          }))}
+          filename="readers.csv"
+          empty="No one has bought a book yet."
+          columns={[
+            { key: "email", label: "Email" },
+            { key: "book", label: "Book" },
+            { key: "status", label: "Status" },
+            { key: "date", label: "Since", date: true },
+            { key: "reference", label: "Reference" },
+          ]}
+        />
+      </Panel>
+
+      {store && !isDemo && (
+        <Panel id="photos" title="Website photos">
+          <div className={card}>
+            <PhotoUploader label="Add a homepage photo" hint="Joins the slideshow" url="/api/admin/site-media" field="heroImage" />
+            <PhotoUploader label="Mission and vision" url="/api/admin/site-media" field="missionVisionPhoto" />
+            <PhotoUploader label="Contact page" url="/api/admin/site-media" field="contactHeroPhoto" />
+            {areas.filter(isReal).map((doc) => (
+              <PhotoUploader key={doc._id} label={doc.title} hint="Focus area" url={`/api/admin/focus-areas/${doc._id}/photo`} field="photo" />
+            ))}
+            {programs.filter(isReal).map((doc) => (
+              <PhotoUploader key={doc._id} label={doc.title} hint="Program" url={`/api/admin/programs/${doc._id}/photo`} field="photo" />
+            ))}
+            {resources.filter(isReal).map((doc) => (
+              <PhotoUploader key={doc._id} label={doc.title} hint="Free resource" url={`/api/admin/free-resources/${doc._id}/photo`} field="photo" />
+            ))}
+          </div>
+        </Panel>
+      )}
+    </div>
   );
 }

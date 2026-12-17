@@ -1,70 +1,55 @@
 import Link from "next/link";
-import type { ComponentPropsWithoutRef, ElementType, ReactNode } from "react";
-import { HiOutlineArrowRight } from "react-icons/hi";
+import type { ComponentPropsWithoutRef, ReactNode } from "react";
+import { HiOutlineArrowCircleRight } from "react-icons/hi";
 import { cn } from "@/lib/utils";
 
 const VARIANTS = {
-  primary:
-    "bg-gold-500 text-navy-950 hover:bg-gold-400 shadow-sm hover:shadow-md",
+  primary: "bg-gold-500 text-navy-950 [--sweep:var(--color-gold-400)]",
+  navy: "bg-navy-800 text-white hover:text-navy-950 [--sweep:var(--color-gold-500)]",
   outline:
-    "bg-transparent text-white border border-white/45 hover:border-gold-500 hover:text-gold-500",
+    "border border-white/50 text-white hover:border-gold-500 hover:text-navy-950 [--sweep:var(--color-gold-500)]",
   outlineNavy:
-    "bg-transparent text-navy-800 border-2 border-navy-800 hover:bg-navy-800 hover:text-white",
+    "border-2 border-navy-800 text-navy-800 hover:text-white [--sweep:var(--color-navy-800)]",
 } as const;
 
-type Variant = keyof typeof VARIANTS;
-
-type ButtonBaseProps = {
-  variant?: Variant;
+type BaseProps = {
+  variant?: keyof typeof VARIANTS;
   className?: string;
-  /** Hide the leading circular arrow badge — for rare cases where it doesn't fit. */
   hideIcon?: boolean;
   children?: ReactNode;
 };
 
-export function Button({
-  variant = "primary",
-  className,
-  hideIcon = false,
-  href,
-  children,
-  ...props
-}: ButtonBaseProps &
+type Props = BaseProps &
   (
-    | ({ href: string } & ComponentPropsWithoutRef<typeof Link>)
+    | ({ href: string } & Omit<ComponentPropsWithoutRef<typeof Link>, "href">)
     | ({ href?: undefined } & ComponentPropsWithoutRef<"button">)
-  )) {
+  );
+
+export function Button({ variant = "primary", className, hideIcon, children, ...props }: Props) {
   const classes = cn(
-    "inline-flex items-center gap-3 rounded-full py-1.5 pl-1.5 pr-6 font-semibold text-[15px] transition-all duration-200 hover:-translate-y-0.5",
+    "sweep tab-shape group/btn inline-flex items-center justify-center gap-2.5 px-7 py-3.5 text-sm font-bold uppercase tracking-wide transition-colors duration-300 disabled:cursor-not-allowed disabled:opacity-60",
     VARIANTS[variant],
     className
   );
-
   const content = (
     <>
       {!hideIcon && (
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-current">
-          <HiOutlineArrowRight className="text-base" />
-        </span>
+        <HiOutlineArrowCircleRight className="shrink-0 text-xl transition-transform duration-300 group-hover/btn:translate-x-1" />
       )}
       {children}
     </>
   );
 
-  if (href) {
-    const linkProps = {
-      href,
-      className: classes,
-      children: content,
-      ...props,
-    } as ComponentPropsWithoutRef<typeof Link>;
-    return <Link {...linkProps} />;
+  if (props.href !== undefined) {
+    return (
+      <Link {...props} className={classes}>
+        {content}
+      </Link>
+    );
   }
-
-  const Comp = "button" as ElementType;
   return (
-    <Comp className={classes} {...(props as ComponentPropsWithoutRef<"button">)}>
+    <button type="button" {...props} className={classes}>
       {content}
-    </Comp>
+    </button>
   );
 }

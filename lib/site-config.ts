@@ -6,37 +6,44 @@ export const SITE_URL =
 export const NAV_LINKS = [
   { href: "/", label: "Home" },
   { href: "/about", label: "About" },
+  { href: "/team", label: "Team" },
+  { href: "/devotion", label: "Devotion" },
   { href: "/programs", label: "Programs" },
-  { href: "/resources", label: "Resources" },
+  { href: "/resources", label: "Books" },
+  { href: "/shop", label: "Shop" },
   { href: "/blog", label: "Stories" },
   { href: "/contact", label: "Contact" },
 ] as const;
 
+// Used unless a different number is set in Studio -> Site Settings.
+export const WHATSAPP_NUMBER = "+254 142 699579";
+
+// WhatsApp is added to these automatically.
 export const SOCIAL_LINKS = [
   {
     label: "Facebook",
-    href: "https://www.facebook.com/share/1KbWTjdToQ/",
+    href: "https://www.facebook.com/share/1PXve5PxR4/",
     icon: "facebook",
   },
   {
     label: "Instagram",
-    href: "https://www.instagram.com/njuguna_dave?igsh=MWtsemRnY2xyZHF3NQ==",
+    href: "https://www.instagram.com/belt_of_truth_mentorship",
     icon: "instagram",
   },
   {
-    label: "WhatsApp",
-    href: "https://wa.me/254",
-    icon: "whatsapp",
-  },
-  {
     label: "YouTube",
-    href: "https://youtube.com/@njugunambugua2624?si=8WQRm0kINsBGiNkr",
+    href: "https://www.youtube.com/@beltoftruthmentorship",
     icon: "youtube",
   },
   {
     label: "TikTok",
-    href: "https://www.tiktok.com/@njugunambugua?_r=1&_t=ZS-95ubAGsxuJJ",
+    href: "https://www.tiktok.com/@belt.of.truth.men",
     icon: "tiktok",
+  },
+  {
+    label: "LinkedIn",
+    href: "https://www.linkedin.com/in/belt-of-truth-17611a443",
+    icon: "linkedin",
   },
 ] as const;
 
@@ -47,10 +54,30 @@ export const IMPACT_STATS = [
 ] as const;
 
 export const FOCUS_AREAS = [
-  { emoji: "🧠", title: "Mental Health" },
-  { emoji: "🚫", title: "Substance Abuse" },
-  { emoji: "❤️", title: "Sexual Purity" },
-  { emoji: "📱", title: "Social Media Discipline" },
+  {
+    emoji: "🧠",
+    title: "Mental Health",
+    description:
+      "Stress, loneliness and pressure are real. We make room for honest conversation, pray together, and walk with young people towards hope and the right help.",
+  },
+  {
+    emoji: "🚫",
+    title: "Substance Abuse",
+    description:
+      "We speak openly about alcohol, drugs and peer pressure, and help young people replace destructive habits with accountability and purpose.",
+  },
+  {
+    emoji: "❤️",
+    title: "Sexual Purity",
+    description:
+      "Clear, judgement-free teaching on relationships, identity and self-control, rooted in God's Word and backed by personal mentorship.",
+  },
+  {
+    emoji: "📱",
+    title: "Social Media Discipline",
+    description:
+      "Learning to use the phone instead of being used by it: healthy limits, guarded hearts and time given back to what matters.",
+  },
 ] as const;
 
 export const CORE_VALUES = [
@@ -183,27 +210,27 @@ export const FAQS = [
   {
     question: "How do I get one of the books?",
     answer:
-      "Purchase it on the Resources page through our secure Paystack checkout — cards, M-Pesa, and bank transfer are all supported.",
+      "Add it to your cart on the Books page and enter your M-Pesa number. A payment prompt appears on your phone; enter your PIN and the book is yours. Cards work too.",
   },
   {
     question: "Can I download the ebook as a PDF?",
     answer:
-      "No — books are read on-site in our protected reader to keep them from being copied and redistributed. After purchase, you'll get an email with a personal link to read the book online.",
+      "No. To protect the author's work, books open only in our reader, and your copy is watermarked with your email. You receive a personal link by email straight after paying.",
   },
   {
     question: "Can I read my book without an internet connection?",
     answer:
-      "Yes. Open the book online once, then use the \"Save for Offline\" button in the reader — the pages you save stay readable without a connection, even in airplane mode.",
+      "Yes. Install the free Belt of Truth app, sign in with the email you bought with, and tap \"Download to app\". The book then opens without internet.",
   },
   {
     question: "Can I read on more than one device?",
     answer:
-      "Yes, your access link works on any of your own devices. Each page you read carries your email address, so please don't share your access link with others.",
+      "Yes. Open the Library on any of your devices and sign in with the code we email you. Every page carries your email address, so please don't share your copy.",
   },
   {
     question: "I didn't get my access email — what do I do?",
     answer:
-      "Check your spam folder first, then reach out through the Contact page with your payment reference and we'll sort it out.",
+      "Check your spam folder first. You can also open the Library and sign in with the email you used to buy. If that fails, contact us with your payment reference.",
   },
 ] as const;
 
@@ -225,3 +252,14 @@ export const CONTACT_INTERESTS = [
 ] as const;
 
 export const DONATION_PRESETS_KES = [500, 1000, 2500, 5000] as const;
+
+export const PRODUCT_CATEGORIES = [
+  "T-Shirts",
+  "Hoodies",
+  "Caps",
+  "Bags",
+  "Mugs & Bottles",
+  "Accessories",
+  "Stationery",
+  "Other",
+];

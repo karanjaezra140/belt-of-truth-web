@@ -1,48 +1,89 @@
-// Minimal Service Worker for offline ebook reading. It only ever touches
-// requests to the protected page-image route — every other request on the
-// site passes through untouched.
+// Lets the Library open without internet.
 //
-// Strategy is network-first, cache-fallback (not cache-first): while online,
-// every page load re-hits the server so access revocation is respected
-// immediately, and a copy is stashed in Cache Storage as a side effect.
-// Only when the network is unreachable does a previously-cached page get
-// served. This is the one documented exception to "revocation is instant" —
-// see the note in components/EbookReader.tsx.
-const CACHE_NAME = "ebook-offline-v1";
-const EBOOK_PAGE_PATTERN = /\/api\/ebooks\/[^/]+\/page\/\d+$/;
+// Only the Library's own page, its scripts and its icons are kept here. Book
+// pages are never cached by this file: the app stores them encrypted itself
+// (see lib/offline.ts). Payments and account requests always use the network.
 
-self.addEventListener("install", () => {
+const CACHE = "library-v1";
+const SHELL = "/library";
+const FILES = /^\/(_next\/static\/|icons\/|manifest\.json$)/;
+
+// Saves the page, then every script, style and font it mentions.
+async function saveShell(response) {
+  const cache = await caches.open(CACHE);
+  const html = await response.clone().text();
+  const files = new Set(html.match(/\/_next\/static\/[^"'\\\s<>)]+/g) ?? []);
+  files.add("/icons/icon-192.png");
+  const stored = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
+  await Promise.all(
+    [...files].map(async (file) => {
+      if (stored.has(new URL(file, location.origin).pathname)) return;
+      const fetched = await fetch(file);
+      if (!fetched.ok) throw new Error(`Could not store ${file}`);
+      await cache.put(file, fetched);
+    })
+  );
+  // Stored last, so an offline visit never finds a page without its scripts.
+  await cache.put(SHELL, response);
+}
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    fetch(SHELL, { cache: "no-store" }).then((response) => {
+      if (!response.ok) throw new Error("Library page unavailable");
+      return saveShell(response);
+    })
+  );
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    (async () => {
+      for (const name of await caches.keys()) if (name !== CACHE) await caches.delete(name);
+      await self.clients.claim();
+    })()
+  );
 });
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
-
   const url = new URL(request.url);
-  if (!EBOOK_PAGE_PATTERN.test(url.pathname)) return;
+  if (url.origin !== location.origin) return;
 
-  event.respondWith(
-    fetch(request)
-      .then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+  // Library page: newest version when online, stored copy otherwise.
+  if (request.mode === "navigate") {
+    if (url.pathname !== SHELL) return;
+    event.respondWith(
+      (async () => {
+        try {
+          const response = await fetch(request, { signal: AbortSignal.timeout(6000) });
+          if (response.ok) event.waitUntil(saveShell(response.clone()).catch(() => {}));
+          return response;
+        } catch {
+          return (await caches.match(SHELL)) ?? Response.error();
         }
-        return response;
-      })
-      .catch(() =>
-        caches.open(CACHE_NAME).then(async (cache) => {
-          const cached = await cache.match(request);
-          return (
-            cached ??
-            new Response(null, { status: 503, statusText: "Not saved for offline reading" })
-          );
-        })
+      })()
+    );
+    return;
+  }
+
+  // These files have a fingerprint in their name, so a stored copy is never stale.
+  if (FILES.test(url.pathname)) {
+    event.respondWith(
+      caches.match(request, { ignoreVary: true }).then(
+        (hit) =>
+          hit ??
+          fetch(request).then((response) => {
+            // Only scripts used by the Library page are worth keeping.
+            if (response.ok && request.referrer.startsWith(location.origin + SHELL)) {
+              const copy = response.clone();
+              event.waitUntil(caches.open(CACHE).then((cache) => cache.put(request, copy)));
+            }
+            return response;
+          })
       )
-  );
+    );
+  }
 });

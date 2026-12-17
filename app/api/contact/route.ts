@@ -1,87 +1,62 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
-import { Resend } from "resend";
+import { fail } from "@/lib/api";
+import { sendMail } from "@/lib/email";
+import { allowRequest, clientIp } from "@/lib/rate-limit";
+import { PRIVATE, store } from "@/lib/store";
 import { contactSchema } from "@/lib/validation/contact";
-import { sanityWriteClient } from "@/lib/sanity/client";
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
-  const parsed = contactSchema.safeParse(body);
-
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message ?? "Invalid submission" },
-      { status: 400 }
-    );
-  }
 
   // Honeypot: bots fill every field, real users never see this one.
-  if (parsed.data.company) {
-    return NextResponse.json({ ok: true });
-  }
+  if (body?.company) return NextResponse.json({ ok: true });
 
+  const parsed = contactSchema.safeParse(body);
+  if (!parsed.success) {
+    return fail(parsed.error.issues[0]?.message ?? "Invalid submission", 400);
+  }
+  if (!(await allowRequest(`contact:${clientIp(request)}`, 6, 600))) {
+    return fail("Too many messages. Please wait ten minutes and try again.", 429);
+  }
   const { name, email, phone, interest, message } = parsed.data;
 
-  // Save first — this is the record that shows up in the admin dashboard and
-  // must not be lost even if email sending below isn't configured or fails.
+  // Saved first: the message must not be lost if the email fails.
   let saved = false;
-  if (sanityWriteClient) {
+  if (store) {
     try {
-      await sanityWriteClient.create({
+      await store.replace({
+        _id: `${PRIVATE}contact.${randomUUID()}`,
         _type: "contactSubmission",
         name,
         email,
-        phone: phone || undefined,
-        interest: interest || undefined,
+        ...(phone ? { phone } : {}),
+        ...(interest ? { interest } : {}),
         message,
         submittedAt: new Date().toISOString(),
       });
       saved = true;
-    } catch (err) {
-      console.error("Failed to save contact submission to Sanity:", err);
+    } catch (error) {
+      console.error("Failed to save contact submission:", error);
     }
   }
 
-  const apiKey = process.env.RESEND_API_KEY;
-  const toEmail = process.env.CONTACT_INBOX_EMAIL;
-  let emailed = false;
-
-  if (apiKey && toEmail) {
-    const resend = new Resend(apiKey);
-    const { error } = await resend.emails.send({
-      from: process.env.CONTACT_FROM_EMAIL ?? "Belt of Truth Website <onboarding@resend.dev>",
-      to: toEmail,
-      replyTo: email,
-      subject: `New contact form message from ${name}`,
-      text: [
-        `Name: ${name}`,
-        `Email: ${email}`,
-        phone ? `Phone: ${phone}` : null,
-        interest ? `Interested in: ${interest}` : null,
-        "",
-        message,
-      ]
-        .filter(Boolean)
-        .join("\n"),
-    });
-
-    if (error) {
-      console.error("Resend error:", error);
-    } else {
-      emailed = true;
-    }
-  } else {
-    console.error(
-      "Contact form: RESEND_API_KEY / CONTACT_INBOX_EMAIL not set — email notification skipped:",
-      { name, email }
-    );
-  }
+  const inbox = process.env.CONTACT_INBOX_EMAIL;
+  const emailed = inbox
+    ? await sendMail({
+        to: inbox,
+        replyTo: email,
+        subject: `New message from ${name}`,
+        heading: `New message from ${name}`,
+        paragraphs: [
+          `Email: ${email}${phone ? `\nPhone: ${phone}` : ""}${interest ? `\nInterested in: ${interest}` : ""}`,
+          message,
+        ],
+      })
+    : false;
 
   if (!saved && !emailed) {
-    return NextResponse.json(
-      { error: "Could not submit your message right now. Please try again later." },
-      { status: 503 }
-    );
+    return fail("Could not send your message right now. Please try again later.", 503);
   }
-
   return NextResponse.json({ ok: true });
 }

@@ -44,20 +44,25 @@ export const book = defineType({
       initialValue: 0,
     }),
     defineField({
-      name: "ebookFile",
-      title: "Ebook file (PDF)",
+      name: "protectedAt",
+      title: "Pages secured on",
       description:
-        "Upload the PDF here to unlock the protected on-site reader. Buyers get an emailed access link after purchase — the file itself is never made downloadable.",
-      type: "file",
-      options: { accept: "application/pdf" },
+        "Filled in automatically. To add or replace the book's pages, use the /admin dashboard (Books → Upload PDF). Never upload the PDF here: files in this Studio can be opened by anyone who has the link.",
+      type: "datetime",
+      readOnly: true,
     }),
     defineField({
       name: "ebookPageCount",
-      title: "Ebook page count",
-      description: "Total pages in the PDF above — required for the reader's page navigation.",
+      title: "Number of pages",
       type: "number",
+      readOnly: true,
+    }),
+    defineField({
+      name: "ebookFile",
+      title: "Old PDF (publicly reachable, re-upload through /admin to remove)",
+      type: "file",
+      readOnly: true,
       hidden: ({ document }) => !document?.ebookFile,
-      validation: (rule) => rule.positive().integer(),
     }),
   ],
   orderings: [
@@ -68,13 +73,9 @@ export const book = defineType({
     },
   ],
   preview: {
-    select: { title: "title", subtitle: "priceKes", media: "cover" },
-    prepare({ title, subtitle, media }) {
-      return {
-        title,
-        subtitle: subtitle ? `KSh ${subtitle}` : undefined,
-        media,
-      };
+    select: { title: "title", price: "priceKes", media: "cover" },
+    prepare({ title, price, media }) {
+      return { title, subtitle: price ? `KSh ${price}` : undefined, media };
     },
   },
 });

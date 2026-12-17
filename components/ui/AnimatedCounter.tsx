@@ -1,35 +1,39 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { animate, useInView } from "framer-motion";
+import { useEffect, useRef } from "react";
 
-type AnimatedCounterProps = {
-  /** e.g. "2,000+", "50+" — digits are animated, surrounding characters are preserved. */
-  value: string;
-  className?: string;
-};
-
-export function AnimatedCounter({ value, className }: AnimatedCounterProps) {
+/** Counts up to e.g. "2,000+" the first time it is seen. */
+export function AnimatedCounter({ value }: { value: string }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const inView = useInView(ref, { once: true, amount: 0.5 });
-  const [display, setDisplay] = useState(() => format(0, value));
 
   useEffect(() => {
-    if (!inView) return;
-    const target = Number(value.replace(/[^0-9]/g, "")) || 0;
-    const controls = animate(0, target, {
-      duration: 1.4,
-      ease: "easeOut",
-      onUpdate: (latest) => setDisplay(format(Math.round(latest), value)),
+    const element = ref.current;
+    const target = Number(value.replace(/\D/g, ""));
+    if (!element || !target || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    const [prefix] = value.match(/^\D*/) ?? [""];
+    const [suffix] = value.match(/\D*$/) ?? [""];
+    let frame = 0;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      const start = performance.now();
+      const tick = (now: number) => {
+        const t = Math.min(1, (now - start) / 1600);
+        const eased = 1 - (1 - t) ** 3;
+        element.textContent =
+          t < 1 ? `${prefix}${Math.round(target * eased).toLocaleString("en-KE")}${suffix}` : value;
+        if (t < 1) frame = requestAnimationFrame(tick);
+      };
+      frame = requestAnimationFrame(tick);
     });
-    return () => controls.stop();
-  }, [inView, value]);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      element.textContent = value;
+    };
+  }, [value]);
 
-  return <span ref={ref} className={className}>{display}</span>;
-}
-
-function format(n: number, template: string): string {
-  const prefix = template.match(/^\D*/)?.[0] ?? "";
-  const suffix = template.match(/\D*$/)?.[0] ?? "";
-  return `${prefix}${n.toLocaleString()}${suffix}`;
+  return <span ref={ref}>{value}</span>;
 }

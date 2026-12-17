@@ -32,6 +32,17 @@ export const freeResource = defineType({
       options: { hotspot: true },
     }),
     defineField({
+      name: "file",
+      title: "Free download (PDF, audio…)",
+      description: "Anyone can download this, so only add things you are giving away.",
+      type: "file",
+    }),
+    defineField({
+      name: "url",
+      title: "Or a link (YouTube, podcast…)",
+      type: "url",
+    }),
+    defineField({
       name: "order",
       title: "Display order",
       type: "number",

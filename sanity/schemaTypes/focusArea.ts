@@ -18,6 +18,13 @@ export const focusArea = defineType({
       type: "string",
     }),
     defineField({
+      name: "description",
+      title: "Description",
+      description: "Two or three sentences, shown when a visitor selects this topic.",
+      type: "text",
+      rows: 4,
+    }),
+    defineField({
       name: "image",
       title: "Photo",
       description: "Shown as the tile's background photo with the title overlaid — falls back to the emoji until this is added.",

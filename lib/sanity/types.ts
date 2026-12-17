@@ -1,19 +1,20 @@
 import type { PortableTextBlock } from "@portabletext/types";
-import type { SanityImageSource } from "@sanity/image-url";
+import type { ImageRef } from "./image";
 
 export type SanityProgram = {
   _id: string;
   title: string;
   emoji?: string;
   description: string;
-  image?: SanityImageSource;
+  image?: ImageRef;
 };
 
 export type SanityFocusArea = {
   _id: string;
   title: string;
   emoji?: string;
-  image?: SanityImageSource;
+  description?: string;
+  image?: ImageRef;
 };
 
 export type SanityFreeResource = {
@@ -21,7 +22,8 @@ export type SanityFreeResource = {
   title: string;
   emoji?: string;
   description: string;
-  image?: SanityImageSource;
+  image?: ImageRef;
+  link?: string;
 };
 
 export type SanityCoreValue = {
@@ -36,7 +38,7 @@ export type SanityTestimony = {
   slug: string;
   authorName: string;
   programTag?: string;
-  coverImage?: SanityImageSource;
+  coverImage?: ImageRef;
   excerpt: string;
   body?: PortableTextBlock[];
   publishedAt: string;
@@ -46,26 +48,32 @@ export type SanityBook = {
   _id: string;
   title: string;
   slug: string;
-  cover?: SanityImageSource;
+  cover?: ImageRef;
   description: string;
   priceKes: number;
-  ebookFile?: { asset?: { url?: string } };
   ebookPageCount?: number;
+  /** Set once every page is stored encrypted. */
+  protectedAt?: string;
+  /** Old-style upload. Removed on re-upload. */
+  ebookFile?: { asset?: { _ref?: string; url?: string } };
 };
 
-export type SanityEbookAccess = {
+export type SanityProduct = {
   _id: string;
-  book: { _id: string; slug?: string; title?: string };
-  buyerEmail: string;
-  tokenHash: string;
-  reference?: string;
-  expiresAt: string;
-  revoked: boolean;
-  createdAt?: string;
+  title: string;
+  slug: string;
+  category: string;
+  description: string;
+  priceKes: number;
+  images?: ImageRef[];
+  sizes?: string[];
+  colours?: string[];
+  inStock: boolean;
 };
 
-export type SanityContactSubmission = {
+export type ContactSubmission = {
   _id: string;
+  _type: "contactSubmission";
   name: string;
   email: string;
   phone?: string;
@@ -74,8 +82,10 @@ export type SanityContactSubmission = {
   submittedAt: string;
 };
 
-export type SanityDonation = {
+/** Payment records written by the first version of the site. */
+export type LegacyDonation = {
   _id: string;
+  _type: "donation";
   reference?: string;
   donorName?: string;
   donorEmail?: string;
@@ -88,19 +98,23 @@ export type SanityDonation = {
 export type SanityEbookPage = {
   _id: string;
   pageNumber: number;
-  image: SanityImageSource & { asset?: { url?: string } };
+  image?: { asset?: { url?: string } };
 };
 
-export type SanitySiteSettings = {
-  heroImages?: SanityImageSource[];
-  heroStats?: { number: string; label: string }[];
-  founderName?: string;
-  founderPhoto?: SanityImageSource;
+export type Stat = { number: string; label: string };
+
+export type SiteSettings = {
+  heroImages: ImageRef[];
+  heroStats: Stat[];
+  founderName: string;
+  founderPhoto?: ImageRef;
   founderBio?: PortableTextBlock[];
   contactEmail?: string;
+  /** Digits only, e.g. 254712345678. Falls back to WHATSAPP_NUMBER. */
   whatsappNumber?: string;
-  missionVisionPhoto?: SanityImageSource;
+  deliveryFeeKes: number;
+  missionVisionPhoto?: ImageRef;
   missionVisionVideo?: { asset?: { url?: string } };
-  contactHeroPhoto?: SanityImageSource;
+  contactHeroPhoto?: ImageRef;
   contactHeroVideo?: { asset?: { url?: string } };
 };

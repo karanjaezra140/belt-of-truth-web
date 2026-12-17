@@ -1,65 +1,26 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { PaymentStatus } from "@/components/checkout/PaymentStatus";
 import { Button } from "@/components/ui/Button";
-import { isPaystackConfigured, verifyPaystackTransaction } from "@/lib/paystack";
+import { isReference } from "@/lib/orders";
 
-export const metadata: Metadata = {
-  title: "Thank You",
-  robots: { index: false },
-};
+export const metadata: Metadata = { title: "Your payment", robots: { index: false } };
 
-type Props = {
-  searchParams: Promise<{ reference?: string }>;
-};
+type Props = { searchParams: Promise<{ reference?: string }> };
 
+// Paystack sends card customers back here.
 export default async function ThankYouPage({ searchParams }: Props) {
   const { reference } = await searchParams;
-
-  let success = false;
-  let amountKes: number | null = null;
-
-  if (reference && isPaystackConfigured) {
-    const verification = await verifyPaystackTransaction(reference);
-    if (verification.status && verification.data?.status === "success") {
-      success = true;
-      amountKes = verification.data.amount / 100;
-    }
-  }
-
   return (
-    <section className="mx-auto flex min-h-[60vh] max-w-lg flex-col items-center justify-center px-5 py-20 text-center">
-      {success ? (
-        <>
-          <div className="mb-4 text-5xl">✅</div>
-          <h1 className="font-display text-3xl font-bold text-navy-800">
-            Thank You!
-          </h1>
-          <p className="mt-3 text-gray-600">
-            {amountKes
-              ? `We've received your payment of KSh ${amountKes.toLocaleString()}. `
-              : "We've received your payment. "}
-            We truly appreciate your support for Belt of Truth Mentorship.
-          </p>
-        </>
+    <div className="px-5 py-20">
+      {isReference(reference) ? (
+        <PaymentStatus reference={reference} method="card" />
       ) : (
-        <>
-          <div className="mb-4 text-5xl">⏳</div>
-          <h1 className="font-display text-3xl font-bold text-navy-800">
-            Payment Pending
-          </h1>
-          <p className="mt-3 text-gray-600">
-            We couldn&apos;t confirm your payment yet. If you completed
-            checkout, it may still be processing —{" "}
-            <Link href="/contact" className="font-medium text-navy-700 underline">
-              contact us
-            </Link>{" "}
-            if this doesn&apos;t resolve shortly.
-          </p>
-        </>
+        <div className="text-center">
+          <h1 className="font-display text-4xl font-bold text-navy-950">No payment found</h1>
+          <p className="mb-8 mt-4 text-gray-700">This link does not include a payment reference.</p>
+          <Button href="/">Back to home</Button>
+        </div>
       )}
-      <Button href="/" variant="outlineNavy" className="mt-8">
-        Back to Home
-      </Button>
-    </section>
+    </div>
   );
 }

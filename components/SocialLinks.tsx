@@ -1,11 +1,23 @@
-import { SOCIAL_LINKS } from "@/lib/site-config";
 import { SOCIAL_ICONS } from "@/lib/social-icons";
+import { SOCIAL_LINKS } from "@/lib/site-config";
 import { cn } from "@/lib/utils";
 
-export function SocialLinks({ className }: { className?: string }) {
+export function SocialLinks({
+  whatsappNumber,
+  className,
+}: {
+  whatsappNumber?: string;
+  className?: string;
+}) {
+  const links: { label: string; href: string; icon: keyof typeof SOCIAL_ICONS }[] = [
+    ...SOCIAL_LINKS,
+    ...(whatsappNumber
+      ? [{ label: "WhatsApp", href: `https://wa.me/${whatsappNumber}`, icon: "whatsapp" as const }]
+      : []),
+  ];
   return (
-    <div className={cn("flex flex-wrap justify-center gap-3", className)}>
-      {SOCIAL_LINKS.map((social) => {
+    <div className={cn("flex flex-wrap gap-2.5", className)}>
+      {links.map((social) => {
         const Icon = SOCIAL_ICONS[social.icon];
         return (
           <a
@@ -13,10 +25,11 @@ export function SocialLinks({ className }: { className?: string }) {
             href={social.href}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-2.5 rounded-lg border border-gray-200 bg-white px-5 py-2.5 text-sm font-semibold text-gray-700 transition-all hover:-translate-y-0.5 hover:border-navy-800 hover:shadow-md"
+            aria-label={social.label}
+            title={social.label}
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-current text-lg transition-all duration-300 hover:-translate-y-1 hover:border-gold-500 hover:bg-gold-500 hover:text-navy-950"
           >
-            <Icon className="text-lg text-navy-800" />
-            {social.label}
+            <Icon />
           </a>
         );
       })}

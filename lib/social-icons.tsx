@@ -1,6 +1,7 @@
 import {
   FaFacebook,
   FaInstagram,
+  FaLinkedinIn,
   FaTiktok,
   FaWhatsapp,
   FaYoutube,
@@ -12,4 +13,5 @@ export const SOCIAL_ICONS = {
   whatsapp: FaWhatsapp,
   youtube: FaYoutube,
   tiktok: FaTiktok,
+  linkedin: FaLinkedinIn,
 } as const;

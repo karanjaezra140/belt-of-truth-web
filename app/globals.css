@@ -2,7 +2,7 @@
 @plugin "@tailwindcss/typography";
 
 :root {
-  --background: #f9fafb;
+  --background: #f5f7fb;
   --foreground: #171717;
 
   --color-navy-950: #050e1f;
@@ -14,6 +14,7 @@
   --color-gold-400: #e8c766;
   --color-gold-500: #d4af37;
   --color-gold-600: #b8962f;
+  --color-gold-700: #84680f;
 }
 
 @theme inline {
@@ -29,9 +30,15 @@
   --color-gold-400: var(--color-gold-400);
   --color-gold-500: var(--color-gold-500);
   --color-gold-600: var(--color-gold-600);
+  --color-gold-700: var(--color-gold-700);
 
   --font-display: var(--font-pt-serif);
   --font-sans: var(--font-barlow);
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 96px;
 }
 
 body {
@@ -39,23 +46,166 @@ body {
   color: var(--foreground);
 }
 
+:focus-visible {
+  outline: 3px solid var(--color-gold-500);
+  outline-offset: 3px;
+}
 
-@keyframes fade-up {
-  from {
+button:not(:disabled),
+summary {
+  cursor: pointer;
+}
+
+/* ── Signature shapes: two square corners, two round ones ─────────────── */
+@utility notch {
+  border-radius: 0 40px 0 40px;
+}
+@utility notch-sm {
+  border-radius: 0 22px 0 22px;
+}
+@utility tab-shape {
+  border-radius: 0 999px 999px 999px;
+}
+
+/* ── Interactive surfaces ─────────────────────────────────────────────── */
+/* Card that lifts, with a soft gold light following the pointer. --x/--y are
+   set by components/Interactions.tsx. */
+@utility glow-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  transition:
+    translate 0.35s ease,
+    box-shadow 0.35s ease;
+  box-shadow: 0 6px 24px rgba(11, 61, 145, 0.07);
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    pointer-events: none;
     opacity: 0;
-    transform: translateY(28px);
+    transition: opacity 0.35s;
+    background: radial-gradient(260px circle at var(--x, 50%) var(--y, 50%), rgba(212, 175, 55, 0.2), transparent 70%);
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+  @media (hover: hover) {
+    &:hover {
+      translate: 0 -8px;
+      box-shadow: 0 22px 48px rgba(11, 61, 145, 0.18);
+    }
+    &:hover::after {
+      opacity: 1;
+    }
   }
 }
 
-@keyframes slow-zoom {
-  from {
-    transform: scale(1.06);
+/* Button whose second colour sweeps in from the left. */
+@utility sweep {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--sweep, var(--color-navy-950));
+    transform: scaleX(0);
+    transform-origin: right;
+    transition: transform 0.4s cubic-bezier(0.65, 0, 0.35, 1);
   }
-  to {
-    transform: scale(1);
+  @media (hover: hover) {
+    &:hover::before {
+      transform: scaleX(1);
+      transform-origin: left;
+    }
+  }
+}
+
+@utility dotted {
+  background-image: radial-gradient(circle, rgba(11, 61, 145, 0.2) 2px, transparent 2.2px);
+  background-size: 14px 14px;
+}
+
+/* ── Scroll reveal ────────────────────────────────────────────────────── */
+/* Only hidden when scripts can run, so content is never lost without them. */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  [data-reveal]:not(.in) {
+    opacity: 0;
+    translate: 0 34px;
+  }
+  [data-reveal="left"]:not(.in) {
+    translate: -44px 0;
+  }
+  [data-reveal="right"]:not(.in) {
+    translate: 44px 0;
+  }
+  [data-reveal="zoom"]:not(.in) {
+    translate: 0 0;
+    scale: 0.92;
+  }
+  [data-reveal] {
+    transition:
+      opacity 0.7s ease var(--delay, 0s),
+      translate 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) var(--delay, 0s),
+      scale 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) var(--delay, 0s);
+  }
+}
+
+/* ── Motion ───────────────────────────────────────────────────────────── */
+@theme {
+  --animate-marquee: marquee 36s linear infinite;
+  --animate-ken-burns: ken-burns 9s ease-out forwards;
+  --animate-rise: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-float: float 6s ease-in-out infinite;
+  --animate-pop: pop 0.25s ease-out both;
+
+  @keyframes marquee {
+    to {
+      transform: translateX(-50%);
+    }
+  }
+  @keyframes ken-burns {
+    from {
+      transform: scale(1.12);
+    }
+    to {
+      transform: scale(1);
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(26px);
+    }
+  }
+  @keyframes float {
+    50% {
+      transform: translateY(-14px);
+    }
+  }
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: scale(0.96) translateY(10px);
+    }
+  }
+}
+
+dialog::backdrop {
+  background: rgba(5, 14, 31, 0.65);
+  backdrop-filter: blur(3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

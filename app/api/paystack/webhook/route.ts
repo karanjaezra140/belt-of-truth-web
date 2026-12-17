@@ -1,66 +1,40 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { NextResponse } from "next/server";
-import { verifyPaystackTransaction } from "@/lib/paystack";
-import { fulfillSuccessfulPayment } from "@/lib/fulfill-purchase";
+import { fail } from "@/lib/api";
+import { isCheckoutReady } from "@/lib/config";
+import { safeEqual } from "@/lib/crypto";
+import { isReference, settleOrder } from "@/lib/orders";
 
-// Paystack calls this after every transaction event. We verify the
-// signature, then re-verify the transaction status directly with Paystack's
-// API (never trust the webhook payload's amount/status on its own) before
-// recording anything.
+// Paystack calls this the moment a payment succeeds, even if the customer has
+// closed the page. The message is only a hint: settleOrder() asks Paystack
+// directly before anything is marked as paid.
 export async function POST(request: Request) {
   const secretKey = process.env.PAYSTACK_SECRET_KEY;
-  if (!secretKey) {
-    return NextResponse.json({ error: "Not configured" }, { status: 503 });
-  }
+  if (!secretKey || !isCheckoutReady) return fail("Not configured", 503);
 
   const rawBody = await request.text();
-  const signature = request.headers.get("x-paystack-signature");
-
-  const expectedSignature = createHmac("sha512", secretKey)
-    .update(rawBody)
-    .digest("hex");
-
-  if (
-    !signature ||
-    signature.length !== expectedSignature.length ||
-    !timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSignature))
-  ) {
-    return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
+  const expected = createHmac("sha512", secretKey).update(rawBody).digest("hex");
+  if (!safeEqual(request.headers.get("x-paystack-signature") ?? "", expected)) {
+    return fail("Invalid signature", 401);
   }
 
-  const event = JSON.parse(rawBody);
+  const event = JSON.parse(rawBody) as { event?: string; data?: { reference?: string } };
+  const reference = event.data?.reference;
 
-  if (event.event !== "charge.success") {
-    return NextResponse.json({ received: true });
+  if (event.event === "charge.success") {
+    if (!isReference(reference)) {
+      console.error("Payment without a matching order:", reference);
+      return NextResponse.json({ received: true });
+    }
+    try {
+      const order = await settleOrder(reference);
+      if (!order) console.error("Payment without a matching order:", reference);
+    } catch (error) {
+      // A non-200 answer makes Paystack try again later. Settling twice is safe.
+      console.error("Could not settle order:", reference, error);
+      return fail("Try again", 500);
+    }
   }
-
-  const reference: string | undefined = event.data?.reference;
-  if (!reference) {
-    return NextResponse.json({ error: "Missing reference" }, { status: 400 });
-  }
-
-  const verification = await verifyPaystackTransaction(reference);
-  const tx = verification.data;
-
-  if (!verification.status || !tx || tx.status !== "success") {
-    return NextResponse.json({ received: true });
-  }
-
-  const metadata = tx.metadata ?? {};
-  const kind = (metadata.kind as string | undefined) === "book_purchase" ? "book_purchase" : "donation";
-
-  await fulfillSuccessfulPayment({
-    reference: tx.reference,
-    amountKes: tx.amount / 100,
-    kind,
-    donorName:
-      (metadata.donorName as string | undefined) ??
-      (metadata.buyerName as string | undefined) ??
-      "",
-    donorEmail: tx.customer.email,
-    bookSlug: metadata.bookSlug as string | undefined,
-    paidAt: tx.paid_at ?? new Date().toISOString(),
-  });
 
   return NextResponse.json({ received: true });
 }

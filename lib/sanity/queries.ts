@@ -1,18 +1,12 @@
 import { groq } from "next-sanity";
-import { sanityClient, sanityWriteClient } from "./client";
-import type {
-  SanityBook,
-  SanityContactSubmission,
-  SanityCoreValue,
-  SanityDonation,
-  SanityEbookAccess,
-  SanityEbookPage,
-  SanityFocusArea,
-  SanityFreeResource,
-  SanityProgram,
-  SanitySiteSettings,
-  SanityTestimony,
-} from "./types";
+import { isDemo } from "@/lib/config";
+import { addDays, nairobiDate } from "@/lib/dates";
+import { devotionFor, type DatedDevotion } from "@/lib/devotions";
+import { LruCache } from "@/lib/dsa/lru";
+import { SingleFlight } from "@/lib/dsa/single-flight";
+import { shared } from "@/lib/shared";
+import { currentNotices, type Notice } from "@/lib/notices";
+import { normalizeKenyanPhone } from "@/lib/phone";
 import {
   CORE_VALUES,
   FOCUS_AREAS,
@@ -20,120 +14,243 @@ import {
   FREE_RESOURCES,
   IMPACT_STATS,
   PROGRAMS,
+  WHATSAPP_NUMBER,
 } from "@/lib/site-config";
+import { requireStore } from "@/lib/store";
+import { arrangeTeam, type TeamMember } from "@/lib/team";
+import { sanityClient, sanityWriteClient } from "./client";
+import type { ImageRef } from "./image";
+import type {
+  SanityBook,
+  SanityCoreValue,
+  SanityEbookPage,
+  SanityFocusArea,
+  SanityFreeResource,
+  SanityProduct,
+  SanityProgram,
+  SanityTestimony,
+  SiteSettings,
+  Stat,
+} from "./types";
 
-// Every getter below falls back to the static content in lib/site-config.ts
-// when Sanity isn't configured yet (no NEXT_PUBLIC_SANITY_PROJECT_ID) or the
-// dataset is still empty, so pages never render blank while content is
-// being migrated into the Studio.
+// Public website content. Editors can leave any field half-filled, so results
+// are cleaned here once and pages never have to defend against gaps.
 
-export async function getPrograms(): Promise<SanityProgram[]> {
-  if (!sanityClient) return fallbackPrograms();
-  const results = await sanityClient.fetch<SanityProgram[]>(
-    groq`*[_type == "program"] | order(order asc) { _id, title, emoji, description, image }`
-  );
-  return results.length ? results : fallbackPrograms();
+async function query<T>(groqQuery: string, params: Record<string, unknown> = {}): Promise<T[]> {
+  if (!sanityClient) return [];
+  return (await sanityClient.fetch<T[] | null>(groqQuery, params)) ?? [];
 }
 
-export async function getFocusAreas(): Promise<SanityFocusArea[]> {
-  if (!sanityClient) return fallbackFocusAreas();
-  const results = await sanityClient.fetch<SanityFocusArea[]>(
-    groq`*[_type == "focusArea"] | order(order asc) { _id, title, emoji, image }`
+const withIds = <T extends object>(items: readonly T[]) =>
+  items.map((item, i) => ({ _id: `fallback-${i}`, ...item }));
+
+// "School and Campus Mission" and "School & Campus Missions" are the same thing.
+const titleKey = (title: string) =>
+  title
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9 ]/g, "")
+    .replace(/s\b/g, "");
+
+/**
+ * Built-in entries stay visible until enough of your own have been added, so
+ * adding the first item in the Studio does not hide all the others.
+ */
+function mergeWithDefaults<T extends { title: string; emoji?: string; description?: string }>(
+  own: T[],
+  defaults: T[],
+  enough = 3
+): T[] {
+  const builtIn = new Map(defaults.map((item) => [titleKey(item.title), item]));
+  const merged = own
+    .filter((item) => item.title)
+    .map((item) => {
+      const match = builtIn.get(titleKey(item.title));
+      builtIn.delete(titleKey(item.title));
+      if (!match) return item;
+      const isPlaceholder = !item.description || item.description === item.title;
+      return {
+        ...item,
+        emoji: item.emoji || match.emoji,
+        description: isPlaceholder ? match.description : item.description,
+      };
+    });
+  return merged.length >= enough ? merged : [...merged, ...builtIn.values()];
+}
+
+export async function getPrograms(): Promise<SanityProgram[]> {
+  return mergeWithDefaults(
+    await query<SanityProgram>(
+      groq`*[_type == "program"] | order(order asc) { _id, title, emoji, description, image }`
+    ),
+    withIds(PROGRAMS)
   );
-  return results.length ? results : fallbackFocusAreas();
+}
+
+// The old Mental Health photo, taken off the site on request. Uploading a new
+// photo for that focus area shows the new one straight away.
+const REMOVED_PHOTO = "image-9665ae94aefc7cf098079aae6e76df85718dbf6b-287x189-png";
+
+export async function getFocusAreas(): Promise<SanityFocusArea[]> {
+  return mergeWithDefaults(
+    await query<SanityFocusArea>(
+      groq`*[_type == "focusArea"] | order(order asc) {
+        _id, title, emoji, description, "image": select(image.asset._ref != $removed => image)
+      }`,
+      { removed: REMOVED_PHOTO }
+    ),
+    withIds(FOCUS_AREAS)
+  );
 }
 
 export async function getFreeResources(): Promise<SanityFreeResource[]> {
-  if (!sanityClient) return fallbackFreeResources();
-  const results = await sanityClient.fetch<SanityFreeResource[]>(
-    groq`*[_type == "freeResource"] | order(order asc) { _id, title, emoji, description, image }`
+  return mergeWithDefaults(
+    await query<SanityFreeResource>(
+      groq`*[_type == "freeResource"] | order(order asc) {
+        _id, title, emoji, description, image, "link": coalesce(file.asset->url, url)
+      }`
+    ),
+    withIds(FREE_RESOURCES)
   );
-  return results.length ? results : fallbackFreeResources();
 }
 
 export async function getCoreValues(): Promise<SanityCoreValue[]> {
-  if (!sanityClient) return fallbackCoreValues();
-  const results = await sanityClient.fetch<SanityCoreValue[]>(
-    groq`*[_type == "coreValue"] | order(order asc) { _id, title, description }`
+  return mergeWithDefaults(
+    await query<SanityCoreValue>(
+      groq`*[_type == "coreValue"] | order(order asc) { _id, title, description }`
+    ),
+    withIds(CORE_VALUES)
   );
-  return results.length ? results : fallbackCoreValues();
 }
 
-export async function getTestimonies(): Promise<SanityTestimony[]> {
-  if (!sanityClient) return [];
-  return sanityClient.fetch<SanityTestimony[]>(
-    groq`*[_type == "testimony"] | order(publishedAt desc) {
+export function getTestimonies(): Promise<SanityTestimony[]> {
+  return query<SanityTestimony>(
+    groq`*[_type == "testimony" && defined(slug.current)] | order(publishedAt desc) {
       _id, title, "slug": slug.current, authorName, programTag,
-      coverImage, excerpt, publishedAt
+      coverImage, excerpt, "publishedAt": coalesce(publishedAt, _createdAt)
     }`
   );
 }
 
-export async function getTestimonyBySlug(
-  slug: string
-): Promise<SanityTestimony | null> {
-  if (!sanityClient) return null;
-  return sanityClient.fetch<SanityTestimony | null>(
-    groq`*[_type == "testimony" && slug.current == $slug][0] {
+export async function getTestimonyBySlug(slug: string): Promise<SanityTestimony | null> {
+  const [testimony] = await query<SanityTestimony>(
+    groq`*[_type == "testimony" && slug.current == $slug][0...1] {
       _id, title, "slug": slug.current, authorName, programTag,
-      coverImage, excerpt, body, publishedAt
+      coverImage, excerpt, body, "publishedAt": coalesce(publishedAt, _createdAt)
     }`,
     { slug }
   );
+  return testimony ?? null;
 }
+
+// ── Devotions, team and notifications ────────────────────────────────────
+
+export type DevotionDays = { today: string; days: DatedDevotion[] };
+
+/**
+ * Today's devotion with a few days either side. The browser picks the day, so
+ * a page cached before midnight still shows the right one afterwards.
+ */
+export async function getDevotions(daysBack: number): Promise<DevotionDays> {
+  const today = nairobiDate(Date.now());
+  const from = addDays(today, -daysBack);
+  const own = await query<DatedDevotion>(
+    groq`*[_type == "devotion" && date >= $from && date <= $to
+      && defined(title) && defined(verse) && defined(ref) && defined(message)
+    ] | order(_updatedAt desc) { date, title, verse, ref, message, prayer }`,
+    { from, to: addDays(today, 3) }
+  );
+  const dates = Array.from({ length: daysBack + 4 }, (_, i) => addDays(from, i));
+  return { today, days: dates.map((date) => devotionFor(date, own)) };
+}
+
+export async function getTeam(): Promise<TeamMember<ImageRef>[]> {
+  return arrangeTeam(
+    await query<TeamMember<ImageRef>>(
+      groq`*[_type == "teamMember"] | order(order asc, _createdAt asc) { _id, name, role, photo, bio }`
+    )
+  );
+}
+
+const SAMPLE_NOTICE: Notice<ImageRef> = {
+  _id: "demo-notice",
+  title: "Sample notification",
+  message: "Shown in demo mode only, until you add your first notification in the Studio.",
+  emoji: "📣",
+  link: "/devotion",
+  linkLabel: "Read today's devotion",
+  publishedAt: "2026-12-17T06:00:00.000Z",
+};
+
+export async function getNotices(): Promise<Notice<ImageRef>[]> {
+  const notices = currentNotices(
+    await query<Notice<ImageRef>>(
+      groq`*[_type == "notice" && dateTime(publishedAt) <= dateTime(now())
+        && (!defined(expiresAt) || dateTime(expiresAt) > dateTime(now()))
+      ] | order(publishedAt desc)[0...50] {
+        _id, title, message, emoji, image, link, linkLabel, publishedAt, expiresAt
+      }`
+    ),
+    Date.now()
+  );
+  return notices.length === 0 && isDemo ? [SAMPLE_NOTICE] : notices;
+}
+
+// ── Things for sale ──────────────────────────────────────────────────────
 
 export async function getBooks(): Promise<SanityBook[]> {
-  if (!sanityClient) return [];
-  return sanityClient.fetch<SanityBook[]>(
-    groq`*[_type == "book"] | order(order asc) {
-      _id, title, "slug": slug.current, cover, description, priceKes
-    }`
-  );
+  const books = isDemo
+    ? await requireStore().list<SanityBook & { _type: string }>("book", 100)
+    : await query<SanityBook>(
+        groq`*[_type == "book" && defined(slug.current)] | order(order asc) {
+          _id, title, "slug": slug.current, cover, description, priceKes,
+          ebookPageCount, protectedAt, "ebookFile": ebookFile{ asset->{ "_ref": _id, url } }
+        }`
+      );
+  return books.filter((book) => book.title && book.priceKes > 0);
 }
 
-export async function getBookBySlug(slug: string): Promise<SanityBook | null> {
-  if (!sanityClient) return null;
-  return sanityClient.fetch<SanityBook | null>(
-    groq`*[_type == "book" && slug.current == $slug][0] {
-      _id, title, "slug": slug.current, cover, description, priceKes,
-      ebookFile{ asset->{url} }, ebookPageCount
-    }`,
-    { slug }
-  );
+export async function getProducts(): Promise<SanityProduct[]> {
+  const products = isDemo
+    ? await requireStore().list<SanityProduct & { _type: string }>("product", 200)
+    : await query<SanityProduct>(
+        groq`*[_type == "product" && defined(slug.current)] | order(order asc, _createdAt desc) {
+          _id, title, "slug": slug.current, category, description, priceKes,
+          images, sizes, colours, "inStock": coalesce(inStock, true)
+        }`
+      );
+  return products
+    .filter((product) => product.title && product.priceKes > 0)
+    .map((product) => ({ ...product, category: product.category || "Other" }));
 }
 
-// The following ebook-access reads use the write client (no CDN, "raw"
-// perspective) rather than the cached read client: access-control checks
-// (has this token been revoked?) need to see writes immediately, not after
-// the CDN's cache window. This means the protected reader only works once
-// SANITY_API_TOKEN is configured — the same precondition the webhook already
-// has for writing these documents in the first place.
+/** A book can be opened once its pages (or an old-style PDF) are in place. */
+export const isReadable = (book: SanityBook) =>
+  Boolean(book.protectedAt || book.ebookFile?.asset?.url);
 
-export async function getEbookAccessByTokenHash(
-  bookId: string,
-  tokenHash: string
-): Promise<SanityEbookAccess | null> {
-  if (!sanityWriteClient) return null;
-  return sanityWriteClient.fetch<SanityEbookAccess | null>(
-    groq`*[_type == "ebookAccess" && book._ref == $bookId && tokenHash == $tokenHash][0] {
-      _id, "book": book->{_id, "slug": slug.current}, buyerEmail, tokenHash, reference, expiresAt, revoked, createdAt
-    }`,
-    { bookId, tokenHash }
-  );
+// API routes ask for the catalogue on every page turn and checkout, so keep it
+// in memory for 30 seconds and share one request between simultaneous callers.
+type Catalogue = { books: SanityBook[]; products: SanityProduct[] };
+const catalogueCache = shared(
+  "catalogue",
+  () => new LruCache<Catalogue>({ maxSize: 1, ttlMs: 30_000 })
+);
+const catalogueFlight = shared("catalogue-flight", () => new SingleFlight<Catalogue>());
+
+export async function getCatalogue() {
+  const cached = catalogueCache.get("all");
+  if (cached) return cached;
+  return catalogueFlight.run("all", async () => {
+    const [books, products] = await Promise.all([getBooks(), getProducts()]);
+    const catalogue = { books, products };
+    catalogueCache.set("all", catalogue);
+    return catalogue;
+  });
 }
 
-export async function getEbookAccessById(
-  accessId: string
-): Promise<SanityEbookAccess | null> {
-  if (!sanityWriteClient) return null;
-  return sanityWriteClient.fetch<SanityEbookAccess | null>(
-    groq`*[_type == "ebookAccess" && _id == $accessId][0] {
-      _id, "book": book->{_id, "slug": slug.current}, buyerEmail, tokenHash, reference, expiresAt, revoked, createdAt
-    }`,
-    { accessId }
-  );
-}
+export const forgetCatalogue = () => catalogueCache.delete("all");
 
+/** Page images made by the first version of the site (see lib/book-pages.ts). */
 export async function getEbookPageCache(
   bookId: string,
   pageNumber: number
@@ -147,90 +264,28 @@ export async function getEbookPageCache(
   );
 }
 
-// The admin dashboard reads use the write client (no CDN) for the same
-// freshness reason as the ebook-access checks above — an admin who just
-// received a donation or submission expects to see it immediately, not
-// after the CDN's cache window. Requires SANITY_API_TOKEN to be set.
-//
-// Each is wrapped in try/catch: a misconfigured or under-permissioned token
-// should degrade the dashboard to "no data yet" for that section, not crash
-// the whole page — this is the one place admins actually look when
-// something's wrong, so it needs to stay renderable even when Sanity itself
-// is unhappy.
+// ── Site settings ────────────────────────────────────────────────────────
 
-export async function getContactSubmissions(): Promise<SanityContactSubmission[]> {
-  if (!sanityWriteClient) return [];
-  try {
-    return await sanityWriteClient.fetch<SanityContactSubmission[]>(
-      groq`*[_type == "contactSubmission"] | order(submittedAt desc) {
-        _id, name, email, phone, interest, message, submittedAt
-      }`
-    );
-  } catch (err) {
-    console.error("Failed to fetch contact submissions:", err);
-    return [];
-  }
-}
-
-export async function getDonations(): Promise<SanityDonation[]> {
-  if (!sanityWriteClient) return [];
-  try {
-    return await sanityWriteClient.fetch<SanityDonation[]>(
-      groq`*[_type == "donation"] | order(paidAt desc) {
-        _id, reference, donorName, donorEmail, amountKes, kind, bookTitle, paidAt
-      }`
-    );
-  } catch (err) {
-    console.error("Failed to fetch donations:", err);
-    return [];
-  }
-}
-
-export async function getAllEbookAccess(): Promise<SanityEbookAccess[]> {
-  if (!sanityWriteClient) return [];
-  try {
-    return await sanityWriteClient.fetch<SanityEbookAccess[]>(
-      groq`*[_type == "ebookAccess"] | order(createdAt desc) {
-        _id, "book": book->{_id, "slug": slug.current, title}, buyerEmail, tokenHash, reference, expiresAt, revoked, createdAt
-      }`
-    );
-  } catch (err) {
-    console.error("Failed to fetch ebook access records:", err);
-    return [];
-  }
-}
-
-export async function getSiteSettings(): Promise<SanitySiteSettings> {
-  if (!sanityClient) return fallbackSiteSettings();
-  const result = await sanityClient.fetch<SanitySiteSettings | null>(
-    groq`*[_type == "siteSettings"][0] {
+export async function getSiteSettings(): Promise<SiteSettings> {
+  const [settings] = await query<Partial<SiteSettings>>(
+    groq`*[_type == "siteSettings"][0...1] {
       heroImages, heroStats, founderName, founderPhoto, founderBio, contactEmail, whatsappNumber,
-      missionVisionPhoto, missionVisionVideo{ asset->{url} },
+      deliveryFeeKes, missionVisionPhoto, missionVisionVideo{ asset->{url} },
       contactHeroPhoto, contactHeroVideo{ asset->{url} }
     }`
   );
-  return result ?? fallbackSiteSettings();
-}
-
-function fallbackPrograms(): SanityProgram[] {
-  return PROGRAMS.map((p, i) => ({ _id: `fallback-${i}`, ...p }));
-}
-
-function fallbackFocusAreas(): SanityFocusArea[] {
-  return FOCUS_AREAS.map((f, i) => ({ _id: `fallback-${i}`, ...f }));
-}
-
-function fallbackFreeResources(): SanityFreeResource[] {
-  return FREE_RESOURCES.map((r, i) => ({ _id: `fallback-${i}`, ...r }));
-}
-
-function fallbackCoreValues(): SanityCoreValue[] {
-  return CORE_VALUES.map((v, i) => ({ _id: `fallback-${i}`, ...v }));
-}
-
-function fallbackSiteSettings(): SanitySiteSettings {
+  const stats = (settings?.heroStats ?? []).filter((stat): stat is Stat =>
+    Boolean(stat?.number && stat?.label)
+  );
   return {
-    heroStats: IMPACT_STATS.map((s) => ({ number: s.number, label: s.label })),
-    founderName: FOUNDER.name,
+    ...settings,
+    heroImages: settings?.heroImages ?? [],
+    heroStats: stats.length ? stats : [...IMPACT_STATS],
+    founderName: settings?.founderName || FOUNDER.name,
+    contactEmail: settings?.contactEmail || undefined,
+    whatsappNumber: (
+      normalizeKenyanPhone(settings?.whatsappNumber ?? "") ?? normalizeKenyanPhone(WHATSAPP_NUMBER)
+    )?.slice(1),
+    deliveryFeeKes: Math.max(0, settings?.deliveryFeeKes ?? 0),
   };
 }
