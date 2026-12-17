@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import sharp from "sharp";
 import { isDemo } from "@/lib/config";
 import { isAdminRequestAuthenticated } from "@/lib/admin-session";
 import { slugify } from "@/lib/slugify";
@@ -33,6 +32,8 @@ export async function readImage(value: FormDataEntryValue | null): Promise<Buffe
   if (value.size > MAX_UPLOAD_BYTES) return `"${value.name}" is too large (max 4MB).`;
   const bytes = Buffer.from(await value.arrayBuffer());
   try {
+    // Loaded only here, so payments and messages never depend on it.
+    const { default: sharp } = await import("sharp");
     const { format } = await sharp(bytes).metadata();
     if (!format || !["jpeg", "png", "webp", "avif", "heif"].includes(format)) {
       return `"${value.name}" must be a JPG, PNG or WebP photo.`;

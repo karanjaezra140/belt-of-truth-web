@@ -13,8 +13,13 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  // A small self-contained server for Docker hosting.
-  output: "standalone",
+  // A small self-contained server for Docker hosting. Vercel packs its own.
+  output: process.env.VERCEL ? undefined : "standalone",
+  // The image library loads its Linux files by name at run time, so the build
+  // cannot see that they are needed.
+  outputFileTracingIncludes: {
+    "/api/**": ["./node_modules/sharp/**/*", "./node_modules/@img/**/*"],
+  },
   poweredByHeader: false,
   turbopack: { root: path.join(__dirname) },
   // Native packages are loaded by Node at run time instead of being bundled.
